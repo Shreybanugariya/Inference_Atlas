@@ -1,0 +1,241 @@
+import { ParamWalkthrough } from '@/components/viz/memory-math/ParamWalkthrough'
+import { MemoryPlanner } from '@/components/viz/memory-math/MemoryPlanner'
+
+## Why it matters
+
+Before you can reason about latency, cost, or which GPU to rent, you need to know what has to sit in GPU memory. For Llama 3.1 8B in BF16 the weights alone are **16.06 GB**. A single request using its full 128k-token context adds another **16 GiB** of KV cache on top. Quantizing the weights to INT4 cuts the first number by 4x and does nothing to the second.
+
+Every serving decision you will make later (batch size, max context, how many GPUs, which quantization) is this arithmetic plus a latency target.
+
+## Theory
+
+### 1. Parameters come straight from `config.json`
+
+Every model on the Hugging Face Hub ships a `config.json`. For a Llama-style model (RMSNorm, grouped-query attention, SwiGLU MLP, no biases) these fields are enough to count every weight:
+
+| Field | Symbol | Llama 3.1 8B |
+|---|---|---|
+| `hidden_size` | $d$ | 4096 |
+| `intermediate_size` | $d_{ff}$ | 14336 |
+| `num_hidden_layers` | $L$ | 32 |
+| `num_attention_heads` | $n_h$ | 32 |
+| `num_key_value_heads` | $n_{kv}$ | 8 |
+| `vocab_size` | $V$ | 128256 |
+
+Head size is $h = d / n_h = 128$. Each part of the model is just a few matrices:
+
+- **Embedding matrix**: $V \times d$. One row per token ID.
+- **Attention, per layer**: $W_q$ is $d \times n_h h$, $W_k$ and $W_v$ are $d \times n_{kv} h$ each, $W_o$ is $n_h h \times d$. Because $n_{kv} < n_h$ (grouped-query attention), $W_k$ and $W_v$ are 4x narrower than $W_q$.
+- **MLP, per layer**: SwiGLU has three matrices, gate and up ($d \times d_{ff}$) and down ($d_{ff} \times d$).
+- **Norms**: two vectors of length $d$ per layer plus one at the end. Tiny, but real learned weights.
+- **LM head**: $d \times V$, unless the model ties it to the embedding matrix (Llama 3.1 8B does not).
+
+$$
+P = Vd + L\left(2d \cdot n_h h + 2d \cdot n_{kv} h + 3 d \, d_{ff} + 2d\right) + d + Vd
+$$
+
+Step through it for a real model:
+
+<ParamWalkthrough />
+
+<Callout type="intuition">
+Roughly 70% of Llama 3.1 8B's parameters are in the MLPs. Attention is only about 17%, and the embedding plus LM head about 13%. When people say "the model is mostly feed-forward layers", this is what they mean.
+</Callout>
+
+### 2. Bytes per parameter
+
+Weight memory is parameters times bytes per parameter:
+
+| Format | Bytes per parameter | Llama 3.1 8B weights |
+|---|---|---|
+| FP32 | 4 | 32.12 GB |
+| BF16 / FP16 | 2 | 16.06 GB |
+| FP8 / INT8 | 1 | 8.03 GB |
+| INT4 | 0.5 | 4.02 GB |
+
+<Callout type="simplified">
+Real INT4 and FP8 checkpoints also store scale factors (one per group of weights, often every 32 to 128 values), and many keep the embedding, LM head, or norms in higher precision. Expect a quantized checkpoint to be somewhat larger than the plain math says. The "Making models smaller" lessons cover this.
+</Callout>
+
+### 3. The KV cache
+
+During generation, every layer keeps the **key** and **value** vectors of every token seen so far, so it never has to recompute them. Per token, that is:
+
+$$
+\text{KV bytes per token} = 2 \times L \times n_{kv} \times h \times \text{bytes}
+$$
+
+The 2 is for K and V. For Llama 3.1 8B in BF16: $2 \times 32 \times 8 \times 128 \times 2 = 131{,}072$ bytes, or **128 KiB per token**. Multiply by tokens per sequence and by the number of sequences being served at once:
+
+$$
+\text{KV cache} = \text{KV bytes per token} \times \text{context length} \times \text{batch}
+$$
+
+Notice what is **not** in that formula: the weight precision. That is why quantizing weights frees memory once, while the KV cache keeps growing with every token and every user. You will see this live in the planner below.
+
+<Callout type="gotcha">
+GB vs GiB. This site writes weights in GB ($10^9$ bytes) because that is how model sizes are quoted. 128 KiB per token times 131,072 tokens is exactly 16 GiB, which is about 17.18 GB. GPU dashboards (nvidia-smi) report MiB, so the numbers you see there will look about 7% smaller.
+</Callout>
+
+### 4. Everything else
+
+Weights and KV cache are the two big items. The rest is smaller but not zero: the CUDA context and libraries (cuBLAS, NCCL), temporary activation buffers for the current batch, and allocator fragmentation. Serving engines handle this by reserving a fraction of GPU memory up front. vLLM, for example, takes 90% by default (`gpu_memory_utilization=0.9`), loads the weights, measures a test forward pass, and gives whatever is left to the KV cache.
+
+## Interactive: plan the memory for a deployment
+
+Pick a model, precisions, context length, and number of concurrent sequences. Watch which bar moves.
+
+<MemoryPlanner />
+
+Things to try:
+
+1. Llama 3.1 8B, BF16, 24 GB of memory. Raise the context to 131,072. Now switch weights to INT4. The weights shrink, the KV cache does not move.
+2. Llama 3.1 70B on 80 GB. BF16 does not fit at all. FP8 fits, but look at how few KV tokens remain.
+3. Keep context times batch constant (8,192 x 8 vs 65,536 x 1). The KV cache is identical. Memory does not care whether tokens belong to one long chat or many short ones.
+
+## Code
+
+You do not need a GPU or even `transformers` to do this. Plain Python with the numbers from `config.json`:
+
+```python
+# Values from Llama 3.1 8B config.json on the Hugging Face Hub
+cfg = {
+    "hidden_size": 4096,
+    "intermediate_size": 14336,
+    "num_hidden_layers": 32,
+    "num_attention_heads": 32,
+    "num_key_value_heads": 8,
+    "vocab_size": 128256,
+    "tie_word_embeddings": False,
+}
+
+d = cfg["hidden_size"]
+L = cfg["num_hidden_layers"]
+head_dim = d // cfg["num_attention_heads"]           # 128
+kv_dim = cfg["num_key_value_heads"] * head_dim       # 1024
+
+embed = cfg["vocab_size"] * d
+attn = d * d + 2 * d * kv_dim + d * d                # W_q, W_k, W_v, W_o
+mlp = 3 * d * cfg["intermediate_size"]               # gate, up, down
+norms = 2 * d
+lm_head = 0 if cfg["tie_word_embeddings"] else cfg["vocab_size"] * d
+
+params = embed + L * (attn + mlp + norms) + d + lm_head
+print(f"parameters      : {params:,}")
+print(f"BF16 weights    : {params * 2 / 1e9:.2f} GB")
+print(f"INT4 weights    : {params * 0.5 / 1e9:.2f} GB")
+
+kv_per_token = 2 * L * cfg["num_key_value_heads"] * head_dim * 2   # K and V, BF16
+print(f"KV per token    : {kv_per_token:,} bytes ({kv_per_token // 1024} KiB)")
+print(f"KV at 128k ctx  : {kv_per_token * 131072 / 2**30:.0f} GiB")
+```
+
+Output:
+
+```text
+parameters      : 8,030,261,248
+BF16 weights    : 16.06 GB
+INT4 weights    : 4.02 GB
+KV per token    : 131,072 bytes (128 KiB)
+KV at 128k ctx  : 16 GiB
+```
+
+To read the config for any model instead of typing it, use `AutoConfig.from_pretrained("<repo id>")` from `transformers`. It downloads only the small JSON file, not the weights.
+
+## Numbers to remember
+
+<NumbersTable
+  rows={[
+    { what: 'Llama 3.1 8B parameters', value: '8.03B', source: 'https://huggingface.co/unsloth/Meta-Llama-3.1-8B/blob/main/config.json', sourceLabel: 'config.json (derived)' },
+    { what: 'Llama 3.1 8B weights, BF16', value: '16.06 GB', sourceLabel: 'derived' },
+    { what: 'Llama 3.1 8B KV cache per token, BF16', value: '128 KiB', sourceLabel: 'derived' },
+    { what: 'Llama 3.1 70B parameters', value: '70.55B', source: 'https://huggingface.co/unsloth/Meta-Llama-3.1-70B/blob/main/config.json', sourceLabel: 'config.json (derived)' },
+    { what: 'Llama 3.1 70B weights, BF16', value: '141.1 GB', sourceLabel: 'derived' },
+    { what: 'Llama 3.1 70B KV cache per token, BF16', value: '320 KiB', sourceLabel: 'derived' },
+    { what: 'Rule of thumb: BF16 weights', value: '2 GB per billion parameters', sourceLabel: 'derived' },
+  ]}
+/>
+
+## Interview angle
+
+<Callout type="interview" title="Can you serve Llama 3.1 70B on one 80 GB GPU?">
+Answer out loud before reading on.
+
+In BF16, no: the weights alone are 141 GB. In FP8 the weights are about 70.6 GB, so with about 2 GB of runtime overhead roughly 7.4 GB is left for the KV cache. At 320 KiB per token that is about 22,700 tokens in total, shared across every concurrent request. That fits a few long conversations, not a busy service. Options: an FP8 KV cache (doubles the tokens), INT4 weights (frees about 35 GB more, with some accuracy cost), or two GPUs with tensor parallelism (BF16 across 160 GB leaves room for about 45,000 tokens).
+
+The interviewer is checking that you size the KV cache, not just the weights.
+</Callout>
+
+## Check yourself
+
+<Quiz
+  questions={[
+    {
+      id: 'kv-vs-weight-precision',
+      q: 'You quantize Llama 3.1 8B weights from BF16 to INT4 and keep the KV cache in BF16. What happens to the KV cache size for a 32k-token request?',
+      options: ['It shrinks 4x', 'It shrinks 2x', 'It stays the same', 'It grows because of dequantization buffers'],
+      answer: 2,
+      explain: 'KV bytes per token depend on layers, KV heads, head size, and the KV cache precision. Weight precision is not in the formula.',
+    },
+    {
+      id: 'gqa-ratio',
+      q: 'Llama 3.1 8B has 32 query heads and 8 KV heads. Compared with the same model using full multi-head attention (32 KV heads), its KV cache is:',
+      options: ['The same size', '4x smaller', '8x smaller', '32x smaller'],
+      answer: 1,
+      explain: 'KV size scales with num_key_value_heads: 8 instead of 32 is 4x smaller. This is the point of grouped-query attention.',
+    },
+    {
+      id: 'where-params-live',
+      q: 'Where do most of Llama 3.1 8B\'s parameters live?',
+      options: ['Attention projections', 'MLP layers', 'Embedding and LM head', 'Norm layers'],
+      answer: 1,
+      explain: 'The MLPs hold about 5.64B of 8.03B parameters (about 70%). Each layer has three 4096 x 14336 matrices.',
+    },
+    {
+      id: 'context-times-batch',
+      q: 'You double the context length and halve the number of concurrent sequences. The KV cache:',
+      options: ['Doubles', 'Halves', 'Stays the same', 'Depends on the model'],
+      answer: 2,
+      explain: 'KV cache is proportional to context length times batch. The product is unchanged.',
+    },
+  ]}
+/>
+
+<ExplainBack prompt="In your own words: why does a long prompt use more GPU memory even when the weights are quantized to INT4?" />
+
+## Go deeper
+
+<Sources
+  items={[
+    {
+      title: 'Transformer Inference Arithmetic (kipply)',
+      url: 'https://kipp.ly/transformer-inference-arithmetic/',
+      kind: 'blog',
+      why: 'The classic first-principles walkthrough of KV cache size, capacity, and FLOPs. Read the "kv cache" and "capacity" sections after this lesson.',
+    },
+    {
+      title: 'Llama 3.1 8B config.json',
+      url: 'https://huggingface.co/unsloth/Meta-Llama-3.1-8B/blob/main/config.json',
+      kind: 'model',
+      why: 'The exact numbers used in this lesson. Open a few other configs and count their parameters by hand.',
+    },
+    {
+      title: 'GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints',
+      url: 'https://arxiv.org/abs/2305.13245',
+      kind: 'paper',
+      why: 'Why num_key_value_heads is smaller than num_attention_heads, and what it costs in quality.',
+    },
+    {
+      title: 'Efficient Memory Management for Large Language Model Serving with PagedAttention',
+      url: 'https://arxiv.org/abs/2309.06180',
+      kind: 'paper',
+      why: 'The vLLM paper. Shows how much KV cache memory naive serving wasted and how paging fixes it.',
+    },
+    {
+      title: 'The Llama 3 Herd of Models',
+      url: 'https://arxiv.org/abs/2407.21783',
+      kind: 'paper',
+      why: 'Architecture table for the Llama 3 family, including the GQA choice and the 128k vocabulary.',
+    },
+  ]}
+/>

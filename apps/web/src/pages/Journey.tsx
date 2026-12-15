@@ -1,0 +1,106 @@
+import { useState } from 'react'
+import { getModel } from '@/data/models'
+import { Callout } from '@/components/lesson/Callout'
+import { StepPlayer } from '@/components/lesson/StepPlayer'
+import { JourneyPanel } from '@/components/viz/journey/JourneyPanel'
+import { PHASE_STATIONS, buildPanels, type Phase } from '@/components/viz/journey/journeyData'
+import { CONCEPT } from '@/lib/colors'
+
+const model = getModel('llama-3.1-8b')
+
+export function Journey() {
+  const [phase, setPhase] = useState<Phase>('prefill')
+  const panels = buildPanels(model, phase)
+  const running = PHASE_STATIONS[phase]
+  const walkSteps = panels.map((p) => ({ caption: `${p.n}. ${p.title}: ${p.what}`, panel: p }))
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
+      <p className="text-xs font-semibold tracking-wider text-cyan-400 uppercase">Assembly guide</p>
+      <h1 className="mt-1 text-3xl font-semibold tracking-tight text-slate-50 sm:text-4xl">From your prompt to my output</h1>
+      <p className="mt-3 max-w-3xl text-slate-300">
+        Nine steps, drawn like an IKEA manual: each panel lists the parts it uses (which weight matrices), what goes in, what comes out, and where it runs. Shapes are real
+        for {model.name}. Every panel links to the lesson that takes it apart.
+      </p>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-slate-700 p-1" role="radiogroup" aria-label="Phase">
+          {(['prefill', 'decode'] as const).map((ph) => (
+            <button
+              key={ph}
+              type="button"
+              role="radio"
+              aria-checked={phase === ph}
+              onClick={() => setPhase(ph)}
+              className={`rounded-md px-3 py-1.5 text-sm ${phase === ph ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-300 hover:text-slate-100'}`}
+            >
+              {ph === 'prefill' ? 'Prefill (first pass)' : 'Decode (every next token)'}
+            </button>
+          ))}
+        </div>
+        <Legend />
+      </div>
+
+      <p className="mt-3 max-w-3xl text-sm text-slate-400">
+        {phase === 'prefill'
+          ? 'Prefill: all T prompt tokens go through steps 1 to 8 together, as big matrix-matrix multiplies. Limited by compute (FLOPS). Sets time to first token.'
+          : 'Decode: one new token per pass through steps 4 to 9, reusing the KV cache. Every pass reads all the weights from memory for a single token. Limited by memory bandwidth. Sets tokens per second.'}
+      </p>
+
+      <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {panels.map((p) => (
+          <JourneyPanel key={p.id} panel={p} active={running.includes(p.id)} />
+        ))}
+      </div>
+
+      <h2 className="mt-14 text-2xl font-semibold text-slate-50">Walk through it</h2>
+      <p className="mt-2 text-slate-400">One panel at a time. Use Space and the arrow keys once the player is focused.</p>
+      <StepPlayer steps={walkSteps} label="Prompt to output walkthrough" intervalMs={4500}>
+        {(step) => (
+          <div className="flex flex-col gap-4">
+            <ol className="flex flex-wrap gap-1.5" aria-hidden>
+              {panels.map((p) => (
+                <li
+                  key={p.id}
+                  className={`flex h-7 min-w-7 items-center justify-center rounded-full border px-2 font-mono text-xs ${
+                    p.n === step.panel.n ? 'border-cyan-400 bg-cyan-400/15 text-cyan-100' : p.n < step.panel.n ? 'border-slate-600 text-slate-300' : 'border-slate-800 text-slate-600'
+                  }`}
+                >
+                  {p.n}
+                </li>
+              ))}
+            </ol>
+            <JourneyPanel panel={step.panel} highlight />
+          </div>
+        )}
+      </StepPlayer>
+
+      <div className="max-w-3xl">
+        <Callout type="intuition" title="Where is the neural network?">
+          Steps 4, 5, and 6 use learned weights: the embedding matrix, the {model.numLayers} transformer blocks, and the LM head. Step 5 is what people mean by "the neural network",
+          and it holds almost all of the {((8030261248 - 2 * 525336576) / 1e9).toFixed(2)}B non-embedding parameters. The tokenizer, the chat template, sampling, and detokenizing
+          are ordinary code with no learned weights.
+        </Callout>
+      </div>
+    </div>
+  )
+}
+
+function Legend() {
+  const items = [
+    ['Tokens / text', CONCEPT.tokens],
+    ['Weights', CONCEPT.weights],
+    ['Activations', CONCEPT.activations],
+    ['KV cache', CONCEPT.kvCache],
+  ] as const
+  return (
+    <ul className="flex flex-wrap gap-3 text-xs text-slate-400">
+      {items.map(([label, color]) => (
+        <li key={label} className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: color }} />
+          {label}
+        </li>
+      ))}
+    </ul>
+  )
+}

@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+@import 'katex/dist/katex.min.css';
+
+/* Concept colors: keep in sync with src/lib/colors.ts */
+@theme {
+  --color-weights: #60a5fa;
+  --color-activations: #f59e0b;
+  --color-kv: #34d399;
+  --color-compute: #fb7185;
+  --color-traffic: #a78bfa;
+  --color-tokens: #22d3ee;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+html {
+  color-scheme: dark;
+  background: #070a13;
+}
+
+body {
+  @apply bg-[#070a13] font-sans text-slate-300 antialiased;
+}
+
+/* Lesson typography (no plugin, so every rule is visible here) */
+.lesson {
+  @apply text-[1.0625rem] leading-[1.75] text-slate-300;
+}
+.lesson h2:not(.not-prose, .not-prose *) {
+  @apply mt-14 mb-4 scroll-mt-20 border-t border-slate-800 pt-8 text-2xl font-semibold tracking-tight text-slate-50;
+}
+.lesson h3:not(.not-prose, .not-prose *) {
+  @apply mt-10 mb-3 scroll-mt-20 text-lg font-semibold text-slate-100;
+}
+.lesson p:not(.not-prose, .not-prose *) {
+  @apply my-4;
+}
+.lesson ul:not(.not-prose, .not-prose *) {
+  @apply my-4 list-disc pl-6;
+}
+.lesson ol:not(.not-prose, .not-prose *) {
+  @apply my-4 list-decimal pl-6;
+}
+.lesson li:not(.not-prose, .not-prose *) {
+  @apply my-1.5;
+}
+.lesson strong:not(.not-prose, .not-prose *) {
+  @apply font-semibold text-slate-100;
+}
+.lesson a:not(.not-prose, .not-prose *) {
+  @apply text-sky-300 underline decoration-sky-300/40 underline-offset-2 hover:decoration-sky-300;
+}
+.lesson :not(pre) > code:not(.not-prose, .not-prose *) {
+  @apply rounded bg-slate-800/80 px-1.5 py-0.5 font-mono text-[0.85em] text-slate-100;
+}
+.lesson pre:not(.not-prose, .not-prose *) {
+  @apply my-5 overflow-x-auto rounded-lg border border-slate-800 p-4 text-[0.85rem] leading-relaxed;
+}
+.lesson table:not(.not-prose, .not-prose *) {
+  @apply my-5 w-full border-collapse text-sm;
+}
+.lesson th:not(.not-prose, .not-prose *) {
+  @apply border-b border-slate-700 px-3 py-2 text-left font-medium text-slate-400;
+}
+.lesson td:not(.not-prose, .not-prose *) {
+  @apply border-b border-slate-800 px-3 py-2;
+}
+.lesson .katex-display:not(.not-prose, .not-prose *) {
+  @apply my-6 overflow-x-auto overflow-y-hidden py-1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
