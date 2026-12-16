@@ -12,6 +12,8 @@ export interface ProgressData {
   quiz: QuizAttempt[]
   notes: Record<string, string> // moduleId -> explain-back text
   lastVisited?: { moduleId: string; at: string }
+  /** "Your setup" choices shared across lessons (see lib/workbench.ts). Validated on read. */
+  setup?: Record<string, unknown>
   updatedAt: string
 }
 

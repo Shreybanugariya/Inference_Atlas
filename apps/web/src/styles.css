@@ -85,3 +85,13 @@ body {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Guided tour canvas: keep text readable on phones by scrolling sideways. */
+@media (max-width: 639px) {
+  .tour-canvas {
+    overflow-x: auto;
+  }
+  .tour-canvas svg[role='img'] {
+    min-width: 640px;
+  }
+}

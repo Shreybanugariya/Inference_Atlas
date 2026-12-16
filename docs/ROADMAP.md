@@ -74,6 +74,24 @@ Llama 3.1 8B and a prefill / decode toggle. Later: a hardware overlay (where eac
 | Shared "your setup" (`lib/workbench.ts`) across journey and memory-math | done |
 | Explain-back key-point checklist | done |
 
+## Phase 0.6: review fixes and guided journey (done)
+
+| Item | Status |
+|------|--------|
+| Guided journey (bbycroft-style): schematic + chapter list + narrative with Continue/Skip on the left, animated canvas on the right; 11 chapters | done |
+| Prefill and decode animation driven by `engines/journey-tour` frames (StepPlayer), KV cache filling per layer, attention reads highlighted | done |
+| Hardware overlay: HBM capacity bar, bytes per pass, SM activity, ideal time and bound, GPU picker (H100 SXM, H200 SXM) | done |
+| `data/hardware.ts` with verified H100 SXM and H200 SXM specs; `SourcedValue` + unverified badge | done |
+| Part ids match titles (test enforces); roadmap headings renumbered | done |
+| Predict answers and lesson numbers from `engines/memory-math/lessonNumbers.ts` | done |
+| Leitner promotes only when due; early right answers change nothing; wrong resets | done |
+| Setup store moved into `ProgressData.setup`, validated (unknown model id falls back) | done |
+| Phone: compact three-step hero, collapsible "On this page", tour canvas scrolls sideways | done |
+| Hero overlaps fixed; planned lessons hidden by default with "+N coming soon" | done |
+| First visit hides stats and review; review page offers "Practise a lesson" | done |
+| Warm cream light theme (in the spirit of learn-arduino) | done |
+| `notebooks/` with `inference_memory_math.ipynb` and a Colab link from the lesson | done |
+
 ## Interactivity backlog (needs engines that do not exist yet)
 
 | Item | Build it with | Notes |
@@ -82,7 +100,8 @@ Llama 3.1 8B and a prefill / decode toggle. Later: a hardware overlay (where eac
 | "Break it" mode: push a setup until OOM, missed SLO, or queue overflow, and show what broke | memory-math (OOM, partly there), latency-metrics, continuous-batching | Shared `BreakIt` wrapper around any engine with failure thresholds. |
 | On-call scenarios per lesson: symptom -> choose a fix -> simulated result | after continuous-batching and scheduling | Needs a small discrete-event serving simulator (`engines/serving-sim`). |
 | Live mini model: tiny GPT-2 in the browser, hover real attention weights and logits | attention, logits-sampling | `@huggingface/transformers`, load on click with a size warning. |
-| Hardware overlay on the journey page | after cpu-vs-gpu and memory-wall | |
+| Batch-size slider on the journey hardware overlay (shows decode turning compute-bound) | with decode lesson | Engine already supports it via `passCost`; needs batch in frames. |
+| Learn-arduino style lesson layout (big visual + tabbed Overview / Numbers / Code / Quiz) | when 3+ lessons exist | Try on one lesson first; keep the scroll layout as fallback. |
 
 ## Build queue
 
@@ -304,7 +323,7 @@ Each spec lists the main visualization, what it must teach, and the engine to bu
 - **rag-serving**. Request timeline: embed query -> vector search -> rerank -> LLM prefill
   with retrieved chunks; latency budget per stage; context length effect on TTFT.
 
-### J. Scaling across GPUs (owner item 5)
+### K. Scaling across GPUs (owner item 5)
 - **why-multi-gpu**. Calculator: weights + KV vs HBM; what does not fit and why.
 - **parallelism**. Toggle tensor / pipeline / expert / context parallel; activations
   crossing GPUs after attention and MLP (all-reduce) in TP; bubbles in PP; all-to-all in
@@ -312,7 +331,7 @@ Each spec lists the main visualization, what it must teach, and the engine to bu
   activations only.
 - **collectives**. Ring all-reduce chunk by chunk; time = data / bandwidth formulas.
 
-### K. Production
+### L. Production
 - **benchmarking**, **slos-capacity**, **cost-per-token**, **observability**: calculators
   and simulated dashboards; specs expanded when `next`.
 
@@ -396,6 +415,9 @@ explain-back journal export; OG images; 3D embedding projector.
 | 2026-12-15 | Shared `workbench` store for setup choices | Numbers flow between lessons | Claude |
 | 2026-12-15 | Journey tokenizer is GPT-4 cl100k, labelled as such | Real IDs in the browser at about 1 MB; Llama 3 tokenizer would need a model download | Claude |
 | 2026-12-15 | Added foundations (nn-basics, training-vs-inference), workloads, routing, model loading, KV eviction, non-NVIDIA hardware | Owner review found gaps | Claude |
+| 2026-12-16 | Journey defaults to a guided tour (split view) with the nine panels as a second tab | Owner wants bbycroft-style interactivity on the page they show people | Claude |
+| 2026-12-16 | Journey costs use ideal efficiency: FLOPs = 2N per token, peak = dense BF16, time = max(compute, memory) | Teaches the bound clearly; simplifications labelled in the UI | Claude |
+| 2026-12-16 | User setup lives in ProgressData; theme and hide-planned stay device-local | Setup is user data and must sync with the future API | Claude |
 
 ## Session log
 
@@ -417,3 +439,11 @@ explain-back journal export; OG images; 3D embedding projector.
   12 modules (foundations, workloads, routing, model loading, KV eviction, AMD/TPU/Groq).
   25 unit tests and 36 Playwright tests pass. Deferred to the interactivity backlog: GPU
   picker sandbox, break-it mode, on-call scenarios, live GPT-2. Next: inference/nn-basics.
+- 2026-12-16, Claude: Owner review round 2. Guided journey with schematic, chapters,
+  prefill/decode animation, and hardware overlay (new `engines/journey-tour`, tested:
+  Llama 3.1 8B decode on H100 SXM is memory-bound at about 4.8 ms per token). Verified
+  H100/H200 specs, SourcedValue badge, notebooks folder. Fixed part ids, engine-driven
+  lesson numbers, due-only Leitner, setup store through progress layer with validation,
+  phone hero and TOC, first-visit home, review practice, cream light theme. 40 unit and 40
+  Playwright tests pass. The learn-arduino site is blocked by the org's browser policy, so
+  its style was inferred from its page text. Next: inference/nn-basics.

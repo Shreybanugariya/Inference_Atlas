@@ -2,10 +2,13 @@ import type { QuizAttempt } from './progress/types'
 import { dayKey } from './progress/streak'
 
 /**
- * Spaced repetition with Leitner boxes. A correct answer moves a question up one box,
- * a wrong answer sends it back to box 0. A question is due when the days since its last
- * attempt reach its box's interval. Only questions you have answered at least once are
- * scheduled.
+ * Spaced repetition with Leitner boxes. Rules:
+ * - First answer: right -> box 1, wrong -> box 0.
+ * - Later answers count only when the card is due. A right answer on or after the due day
+ *   moves the card up one box. A right answer before the due day changes nothing
+ *   (cramming does not promote).
+ * - A wrong answer, at any time, sends the card back to box 0, due tomorrow.
+ * Only questions you have answered at least once are scheduled.
  */
 export const BOX_INTERVAL_DAYS = [1, 2, 4, 7, 15, 30] as const
 
@@ -14,7 +17,7 @@ export interface CardState {
   moduleId: string
   questionId: string
   box: number
-  lastAt: string
+  lastAt: string // last attempt that changed the schedule
   dueOn: string // YYYY-MM-DD
 }
 
@@ -23,6 +26,8 @@ function addDays(d: Date, n: number): Date {
   c.setDate(c.getDate() + n)
   return c
 }
+
+const intervalFor = (box: number) => BOX_INTERVAL_DAYS[box] ?? 1
 
 export function cardStates(attempts: QuizAttempt[]): CardState[] {
   const byKey = new Map<string, QuizAttempt[]>()
@@ -35,25 +40,23 @@ export function cardStates(attempts: QuizAttempt[]): CardState[] {
   const out: CardState[] = []
   for (const [key, list] of byKey) {
     list.sort((a, b) => a.at.localeCompare(b.at))
-    let box = 0
-    let lastDay = ''
-    for (const a of list) {
+    const first = list[0]!
+    let box = first.correct ? 1 : 0
+    let lastAt = first.at
+    let dueOn = dayKey(addDays(new Date(first.at), intervalFor(box)))
+    for (const a of list.slice(1)) {
       const day = dayKey(new Date(a.at))
-      // Several answers on the same day count once: the last one wins.
-      if (day === lastDay) box = a.correct ? box : 0
-      else box = a.correct ? Math.min(box + 1, BOX_INTERVAL_DAYS.length - 1) : 0
-      lastDay = day
+      if (!a.correct) {
+        box = 0
+      } else if (day >= dueOn) {
+        box = Math.min(box + 1, BOX_INTERVAL_DAYS.length - 1)
+      } else {
+        continue // early right answer: no change
+      }
+      lastAt = a.at
+      dueOn = dayKey(addDays(new Date(a.at), intervalFor(box)))
     }
-    const last = list[list.length - 1]!
-    const interval = BOX_INTERVAL_DAYS[box] ?? 1
-    out.push({
-      key,
-      moduleId: last.moduleId,
-      questionId: last.questionId,
-      box,
-      lastAt: last.at,
-      dueOn: dayKey(addDays(new Date(last.at), interval)),
-    })
+    out.push({ key, moduleId: first.moduleId, questionId: first.questionId, box, lastAt, dueOn })
   }
   return out
 }

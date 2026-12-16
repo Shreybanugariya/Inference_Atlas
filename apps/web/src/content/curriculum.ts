@@ -255,7 +255,7 @@ export const TRACKS: Track[] = [
         ],
       },
       {
-        id: 'L',
+        id: 'J',
         title: 'J. Workloads',
         modules: [
           p('reasoning-models', 'Serving reasoning models', 'Thinking tokens, why outputs of thousands of tokens make decode dominate cost and latency, and budgets for reasoning effort.', 25, {
@@ -269,7 +269,7 @@ export const TRACKS: Track[] = [
         ],
       },
       {
-        id: 'J',
+        id: 'K',
         title: 'K. Scaling across GPUs',
         modules: [
           p('why-multi-gpu', 'When one GPU is not enough', 'Weights plus KV cache vs HBM size, and the options when it does not fit.', 20, {
@@ -285,7 +285,7 @@ export const TRACKS: Track[] = [
         ],
       },
       {
-        id: 'K',
+        id: 'L',
         title: 'L. Running it in production',
         modules: [
           p('benchmarking', 'Benchmarking an inference server', 'Load shapes, warmup, measuring TTFT and TPOT correctly, common mistakes.', 25),

@@ -1,10 +1,13 @@
-import { useSyncExternalStore } from 'react'
+import { useMemo } from 'react'
+import { MODELS } from '@/data/models'
 import type { Dtype } from '@/engines/memory-math'
+import { progress, useProgress } from './progress/store'
 
 /**
  * "Your setup": choices that carry from lesson to lesson (model, precision, GPU memory,
- * context, batch). Any viz can read and update it, so a model picked in one lesson is
- * still selected in the next.
+ * context, batch). Stored inside ProgressData.setup, so it goes through the progress
+ * repository and will sync with the Node API in Phase B. Every value is validated on
+ * read: an unknown model id or a malformed number falls back to the default.
  */
 export interface Workbench {
   modelId: string
@@ -16,8 +19,7 @@ export interface Workbench {
   overheadGB: number
 }
 
-const KEY = 'inference-atlas:workbench:v1'
-const DEFAULTS: Workbench = {
+export const WORKBENCH_DEFAULTS: Workbench = {
   modelId: 'llama-3.1-8b',
   weightDtype: 'bf16',
   kvDtype: 'bf16',
@@ -27,39 +29,45 @@ const DEFAULTS: Workbench = {
   overheadGB: 2,
 }
 
-function read(): Workbench {
-  try {
-    const raw = localStorage.getItem(KEY)
-    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Workbench>) } : DEFAULTS
-  } catch {
-    return DEFAULTS
+const WEIGHT_DTYPES: Dtype[] = ['fp32', 'bf16', 'fp8', 'int4']
+const KV_DTYPES: Dtype[] = ['bf16', 'fp8']
+
+function num(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fallback
+}
+
+export function sanitizeWorkbench(raw: Record<string, unknown> | undefined): Workbench {
+  const r = raw ?? {}
+  const d = WORKBENCH_DEFAULTS
+  return {
+    modelId: typeof r.modelId === 'string' && MODELS.some((m) => m.id === r.modelId) ? r.modelId : d.modelId,
+    weightDtype: WEIGHT_DTYPES.includes(r.weightDtype as Dtype) ? (r.weightDtype as Dtype) : d.weightDtype,
+    kvDtype: KV_DTYPES.includes(r.kvDtype as Dtype) ? (r.kvDtype as Dtype) : d.kvDtype,
+    gpuMemoryGB: num(r.gpuMemoryGB, 8, 640, d.gpuMemoryGB),
+    contextTokens: num(r.contextTokens, 512, 131072, d.contextTokens),
+    batch: num(r.batch, 1, 256, d.batch),
+    overheadGB: num(r.overheadGB, 0, 10, d.overheadGB),
   }
 }
 
-let state = read()
-const listeners = new Set<() => void>()
-
 export function updateWorkbench(patch: Partial<Workbench>) {
-  state = { ...state, ...patch }
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state))
-  } catch {
-    // ignore
-  }
-  listeners.forEach((l) => l())
+  progress.updateSetup(patch)
 }
 
 export function resetWorkbench() {
-  updateWorkbench(DEFAULTS)
+  progress.resetSetup()
 }
 
 export function useWorkbench(): Workbench {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-    () => state,
-    () => state,
-  )
+  const setup = useProgress().setup
+  return useMemo(() => sanitizeWorkbench(setup), [setup])
+}
+
+// One-time migration from the pre-progress-store key (local builds before this change).
+try {
+  const legacy = localStorage.getItem('inference-atlas:workbench:v1')
+  if (legacy && !progress.get().setup) progress.updateSetup(JSON.parse(legacy) as Record<string, unknown>)
+  if (legacy) localStorage.removeItem('inference-atlas:workbench:v1')
+} catch {
+  // ignore
 }

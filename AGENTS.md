@@ -16,7 +16,7 @@ decision log, and the session log. Work on the item marked `next`; if none, the 
 
 - pnpm workspace. `apps/web` is the site. `apps/api` (Node) is added in Phase B, not before.
 - `apps/web`: Vite + React 19 + TypeScript (strict) + Tailwind CSS v4 + React Router 7
-  (library mode, `createBrowserRouter`). Builds to static files in `apps/web/dist`, so it
+  (`react-router` ^7.18, library mode, `createBrowserRouter`). Builds to static files in `apps/web/dist`, so it
   deploys to Vercel, Render (static site), or nginx (Dockerfile) unchanged.
 - SPA routing: every host rewrites unknown paths to `/index.html` (`vercel.json`,
   `render.yaml`, `deploy/nginx.conf`). `VITE_HASH_ROUTER=1` switches to hash routing for
@@ -45,15 +45,16 @@ apps/web/
     components/lesson/         shared lesson parts (template below)
     components/viz/<slug>/     one folder per module's visualizations (rendering only)
     engines/<slug>/            pure TS math and step arrays, with index.test.ts
+    engines/<slug>/lessonNumbers.ts  every number a lesson states, computed from the engine
     lib/colors.ts              concept -> color mapping
     lib/progress/              progress store, repository interface, streaks
     lib/review.ts              Leitner spaced repetition over stored quiz answers
-    lib/workbench.ts           "your setup" (model, precision, GPU memory...) shared by every lesson
-    lib/theme.ts               light / dark / system theme
+    lib/workbench.ts           "your setup" shared by every lesson; stored in ProgressData.setup, validated on read
+    lib/theme.ts               light / dark / system theme (device preference, local-only by design)
     lib/tokenizer.ts           lazy GPT-4 cl100k tokenizer (gpt-tokenizer)
     theme-light.css            generated light palette (scripts/gen-light-theme.py)
     data/models.ts             model configs from Hugging Face config.json
-    data/hardware.ts           hardware specs
+    data/hardware.ts           GPU specs (H100 SXM, H200 SXM so far), verified against NVIDIA pages
   e2e/                         Playwright tests
 notebooks/                     Python/Colab notebooks (fine-tuning track)
 docs/ROADMAP.md                plan, specs, status, decisions, session log
@@ -70,6 +71,11 @@ the definition of done.
   (each step: `caption` plus the data to draw).
 - Each engine has Vitest tests whose expected values are worked out by hand in a comment.
   These tests are how we catch wrong facts. See `engines/memory-math` for the pattern.
+- Numbers in lesson prose and `Predict` answers come from the engine too: export them from
+  `engines/<slug>/lessonNumbers.ts` and import them in the MDX (`answer={MM.l8WeightsBf16GB}`).
+  Never type a computed number into MDX by hand. A test pins each exported value.
+- Show a spec from `src/data/` with `SourcedValue` (source on hover, "unverified" badge when
+  `verified: false`). NVIDIA quotes Tensor Core FLOPS with sparsity; use `denseBf16Tflops()`.
 - Components in `components/viz/` only draw engine output. No formulas in components.
 - One engine can feed several views (memory-math feeds its lesson, KV cache, and planners).
 
@@ -149,7 +155,11 @@ Hugging Face config.json and model card over blog summaries. Label simplificatio
 - Storage sits behind `ProgressRepository` (`lib/progress/types.ts`). Today it is
   `localStorageRepository`. In Phase B an `apiRepository` calls the Node API and is
   plugged in with `progress.useRepository(...)`. Do not call `localStorage` anywhere else.
-- Keep `ProgressData` versioned (`version: 1`). Changing its shape needs a migration.
+- Keep `ProgressData` versioned (`version: 1`). Changing its shape needs a migration;
+  adding an optional field (like `setup`) does not.
+- All user data (progress, quiz answers, notes, your setup) goes through the progress
+  store. Only device preferences (theme, hide-planned toggle) may use `localStorage`
+  directly, and they stay local when the backend arrives.
 
 ## Commands (run from the repo root)
 

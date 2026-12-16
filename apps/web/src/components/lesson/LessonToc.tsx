@@ -8,7 +8,7 @@ interface Heading {
 }
 
 /** Collects the lesson's h2 headings once the lazy MDX has rendered. */
-function useHeadings(ref: RefObject<HTMLElement | null>): Heading[] {
+export function useHeadings(ref: RefObject<HTMLElement | null>): Heading[] {
   const [headings, setHeadings] = useState<Heading[]>([])
   useEffect(() => {
     const el = ref.current
@@ -108,5 +108,33 @@ export function LessonToc({ moduleId, articleRef }: { moduleId: string; articleR
         </nav>
       )}
     </>
+  )
+}
+
+/** Phones and tablets: a collapsible "On this page" menu under the pipeline strip. */
+export function LessonTocMobile({ articleRef }: { articleRef: RefObject<HTMLElement | null> }) {
+  const headings = useHeadings(articleRef)
+  if (!headings.length) return null
+  return (
+    <details className="not-prose my-4 rounded-xl border border-slate-800 bg-slate-950/60 xl:hidden">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-200 select-none">On this page ({headings.length} sections)</summary>
+      <ol className="flex flex-col border-t border-slate-800 px-2 py-2 text-sm">
+        {headings.map((h) => (
+          <li key={h.id}>
+            <a
+              href={`#${h.id}`}
+              onClick={(e) => {
+                e.preventDefault()
+                ;(e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open')
+                document.getElementById(h.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }}
+              className="block rounded-md px-2 py-2 text-slate-300 hover:bg-slate-800/60"
+            >
+              {h.text}
+            </a>
+          </li>
+        ))}
+      </ol>
+    </details>
   )
 }

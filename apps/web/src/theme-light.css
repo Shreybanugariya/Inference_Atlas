@@ -3,8 +3,8 @@
    Regenerate with scripts/gen-light-theme.py if you add a color family. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --color-page: #eef2f7;
-  --color-side: #ffffff;
+  --color-page: #f4ecdf;
+  --color-side: #fbf7f0;
   --color-slate-50: oklch(12.9% 0.042 264.695);
   --color-slate-100: oklch(20.8% 0.042 265.755);
   --color-slate-200: oklch(27.9% 0.041 260.031);

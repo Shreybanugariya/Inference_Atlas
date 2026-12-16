@@ -4,7 +4,7 @@ import { MDXProvider } from '@mdx-js/react'
 import { ALL_MODULES, findModule, moduleHref, neighbours, type ModuleRef } from '@/content/curriculum'
 import { LESSONS } from '@/content/lessons'
 import { LessonContext } from '@/components/lesson/LessonContext'
-import { LessonToc } from '@/components/lesson/LessonToc'
+import { LessonToc, LessonTocMobile } from '@/components/lesson/LessonToc'
 import { MarkComplete } from '@/components/lesson/MarkComplete'
 import { PipelineMap } from '@/components/lesson/PipelineMap'
 import { mdxComponents } from '@/components/lesson/mdxComponents'
@@ -63,6 +63,7 @@ export function Lesson() {
 
           <h2 className="sr-only">Where you are</h2>
           <PipelineMap journey={mod.journey} hardware={mod.hardware} />
+          {Content && <LessonTocMobile articleRef={articleRef} />}
 
           {Content ? (
             <div className="lesson">

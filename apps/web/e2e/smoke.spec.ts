@@ -53,8 +53,29 @@ test('search opens with Ctrl+K and finds a glossary term', async ({ page }) => {
   await expect(page).toHaveURL(/\/glossary#ttft/)
 })
 
+test('guided tour steps through chapters and animates decode', async ({ page }) => {
+  await page.goto('/journey')
+  const nav = page.getByRole('navigation', { name: 'Tour chapters' })
+  await expect(nav).toBeVisible()
+  await page.getByRole('button', { name: /Continue/ }).click()
+  await expect(page.getByText('Chapter:').locator('..')).toContainText('Tokens')
+  await nav.getByRole('button', { name: 'Decode in motion' }).click()
+  const player = page.getByRole('region', { name: 'Decode in motion' })
+  for (let i = 0; i < 6; i++) await player.getByRole('button', { name: 'Next step' }).click()
+  await expect(player).toContainText('memory-bound')
+})
+
+test('first visit hides empty stats, review offers practice', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Due for review')).toHaveCount(0)
+  await page.goto('/review')
+  await page.getByRole('button', { name: /Practise: How much GPU memory/ }).click()
+  await expect(page.getByText('Practice 1 of 4')).toBeVisible()
+})
+
 test('journey tokenizes your own prompt', async ({ page }) => {
   await page.goto('/journey')
+  await page.getByRole('tab', { name: 'All nine panels' }).click()
   await expect(page.getByText('6 tokens, 20 characters', { exact: false })).toBeVisible()
   await page.getByLabel('Your prompt').fill('Hello world')
   await expect(page.getByText('2 tokens, 11 characters', { exact: false })).toBeVisible()
@@ -73,5 +94,5 @@ test('quiz answers feed the review queue', async ({ page }) => {
   await page.getByRole('button', { name: 'It stays the same' }).first().click()
   // A first correct answer is due in 2 days, so nothing is due yet.
   await page.goto('/review')
-  await expect(page.getByText('1 cards in rotation')).toBeVisible()
+  await expect(page.getByText('1 cards in rotation', { exact: false })).toBeVisible()
 })

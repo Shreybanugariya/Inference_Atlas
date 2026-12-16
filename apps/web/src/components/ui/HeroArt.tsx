@@ -4,6 +4,30 @@ import { CONCEPT } from '@/lib/colors'
  * Home page illustration: a prompt becomes tokens, then vectors, then 32 layers of matrix
  * math on a GPU, then streamed output. Theme-aware via slate classes.
  */
+/** Phone version: three readable steps instead of a shrunken diagram. */
+export function HeroArtCompact() {
+  const steps = [
+    { label: 'Your prompt', detail: 'text -> token IDs', color: CONCEPT.tokens },
+    { label: '32 layers on a GPU', detail: 'weights + KV cache in HBM', color: CONCEPT.weights },
+    { label: 'Streamed answer', detail: 'one token per pass', color: CONCEPT.kvCache },
+  ]
+  return (
+    <ol className="flex flex-col gap-2" aria-label="How a prompt becomes an answer">
+      {steps.map((s, i) => (
+        <li key={s.label} className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2.5">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold text-slate-950" style={{ background: s.color }}>
+            {i + 1}
+          </span>
+          <span>
+            <span className="block text-sm font-medium text-slate-100">{s.label}</span>
+            <span className="block font-mono text-[11px] text-slate-500">{s.detail}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 export function HeroArt() {
   const tokens = ['Why', ' is', ' the', ' sky', ' blue', '?']
   return (
@@ -61,13 +85,13 @@ export function HeroArt() {
             <rect y="56" width="22" height="10" rx="2" fill={CONCEPT.kvCache} opacity="0.75" />
           </g>
         ))}
-        <text x="276" y="88" textAnchor="end" className="fill-slate-400" fontSize="11">x32</text>
+        <text x="284" y="24" textAnchor="end" className="fill-slate-400" fontSize="11" fontFamily="ui-monospace, monospace">x32 layers</text>
       </g>
 
       {/* 5. output */}
       <g transform="translate(800, 92)">
         <rect width="180" height="66" rx="10" className="fill-slate-900 stroke-slate-700" />
-        <text x="15" y="26" className="fill-slate-500" fontSize="11" fontFamily="ui-monospace, monospace">streamed, one token per pass</text>
+        <text x="15" y="26" className="fill-slate-500" fontSize="11" fontFamily="ui-monospace, monospace">one token per pass</text>
         <text x="15" y="50" className="fill-slate-100" fontSize="14">
           Sunlight scatters
           <tspan fill={CONCEPT.kvCache}> |</tspan>

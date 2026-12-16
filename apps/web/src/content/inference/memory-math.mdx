@@ -1,6 +1,7 @@
 import { ParamWalkthrough } from '@/components/viz/memory-math/ParamWalkthrough'
 import { MemoryPlanner } from '@/components/viz/memory-math/MemoryPlanner'
 import { quiz } from './memory-math.quiz'
+import { MM } from '@/engines/memory-math/lessonNumbers'
 
 ## Why it matters
 
@@ -39,9 +40,9 @@ Before you step through it, commit to a number:
 
 <Predict
   question="How many GB do Llama 3.1 8B's weights take in BF16 (2 bytes per parameter)?"
-  answer={16.06}
+  answer={MM.l8WeightsBf16GB}
   unit="GB"
-  explain="8,030,261,248 parameters x 2 bytes = 16.06 GB. Rule of thumb: 2 GB per billion parameters in BF16."
+  explain={`${MM.l8Params.toLocaleString('en-US')} parameters x 2 bytes = ${MM.l8WeightsBf16GB} GB. Rule of thumb: 2 GB per billion parameters in BF16.`}
 />
 
 Step through it for a real model:
@@ -77,9 +78,9 @@ $$
 
 <Predict
   question="Llama 3.1 8B, BF16 KV cache, one request with 8,192 tokens of context. How many GB of KV cache?"
-  answer={1.07}
+  answer={MM.l8Kv8kGB}
   unit="GB"
-  explain="2 x 32 layers x 8 KV heads x 128 x 2 bytes = 131,072 bytes per token. Times 8,192 tokens = 1.07 GB. Small for one request, large for a batch of 64."
+  explain={`2 x 32 layers x 8 KV heads x 128 x 2 bytes = ${MM.l8KvPerTokenBytes.toLocaleString('en-US')} bytes per token. Times 8,192 tokens = ${MM.l8Kv8kGB} GB. Small for one request, large for a batch of 64.`}
 />
 
 The 2 is for K and V. For Llama 3.1 8B in BF16: $2 \times 32 \times 8 \times 128 \times 2 = 131{,}072$ bytes, or **128 KiB per token**. Multiply by tokens per sequence and by the number of sequences being served at once:
@@ -102,10 +103,10 @@ Weights and KV cache are the two big items. The rest is smaller but not zero: th
 
 <Predict
   question="Now quantize the weights from BF16 to INT4. By what factor does a 128k-token request's KV cache shrink? (Enter 1 if it does not change.)"
-  answer={1}
+  answer={MM.kvShrinkFromWeightQuant}
   unit="x smaller"
   tolerancePct={5}
-  explain="It does not shrink at all. The KV cache precision is a separate setting. Quantizing weights frees about 12 GB once on this model; the KV cache keeps growing with every token and every user."
+  explain={`It does not shrink at all. The KV cache precision is a separate setting. Quantizing weights frees about ${MM.l8Int4SavingGB} GB once on this model; the KV cache keeps growing with every token and every user.`}
 />
 
 Pick a model, precisions, context length, and number of concurrent sequences. Watch which bar moves. Whatever you choose here is saved as your setup and carries into later lessons.
@@ -164,6 +165,8 @@ INT4 weights    : 4.02 GB
 KV per token    : 131,072 bytes (128 KiB)
 KV at 128k ctx  : 16 GiB
 ```
+
+[Open this as a notebook in Colab](https://colab.research.google.com/github/Shreybanugariya/Learn_Inference_Engineering/blob/main/notebooks/inference_memory_math.ipynb) (no GPU needed). It also has a cell that counts any Hugging Face model.
 
 To read the config for any model instead of typing it, use `AutoConfig.from_pretrained("<repo id>")` from `transformers`. It downloads only the small JSON file, not the weights.
 

@@ -72,3 +72,14 @@ describe('steps', () => {
     expect(steps.at(-1)?.runningTotal).toBe(totalParams(l8))
   })
 })
+
+describe('lesson numbers', () => {
+  it('match the values the lesson text was written with', async () => {
+    const { MM } = await import('./lessonNumbers')
+    expect(MM.l8WeightsBf16GB).toBe(16.06)
+    expect(MM.l8WeightsInt4GB).toBe(4.02)
+    expect(MM.l8Kv8kGB).toBe(1.07)
+    expect(MM.l8Int4SavingGB).toBe(12.05)
+    expect(MM.kvShrinkFromWeightQuant).toBe(1)
+  })
+})

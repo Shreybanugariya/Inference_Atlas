@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ALL_MODULES, TRACKS, moduleHref } from '@/content/curriculum'
-import { HeroArt } from '@/components/ui/HeroArt'
+import { HeroArt, HeroArtCompact } from '@/components/ui/HeroArt'
 import { progress, useProgress } from '@/lib/progress/store'
 import { cardStates, dueCards } from '@/lib/review'
 import { currentStreak, dayKey, heatmapDays, longestStreak } from '@/lib/progress/streak'
@@ -21,6 +21,8 @@ export function Home() {
   const nextDue = scheduled.map((c) => c.dueOn).sort()[0]
   const lessonsDone = Object.keys(data.completed).length
   const answered = new Set(data.quiz.map((a) => `${a.moduleId}::${a.questionId}`)).size
+  // First visit: lead with the lesson and the journey; stats appear once there is something to show.
+  const isNew = !last && data.quiz.length === 0 && lessonsDone === 0 && Object.keys(data.activity).length === 0
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-8">
@@ -29,14 +31,19 @@ export function Home() {
       <p className="mt-3 max-w-2xl text-slate-400">Inference engineering, GPU hardware, fine-tuning, and data-intensive systems, one interactive lesson at a time.</p>
 
       <Link to="/journey" className="mt-6 block rounded-2xl border border-slate-800 bg-slate-950/50 p-3 transition-colors hover:border-cyan-500/50 sm:p-5" aria-label="Open the prompt to output journey">
-        <HeroArt />
+        <div className="hidden sm:block">
+          <HeroArt />
+        </div>
+        <div className="sm:hidden">
+          <HeroArtCompact />
+        </div>
         <p className="mt-2 text-sm text-slate-400">
           <span className="font-medium text-cyan-300">Start here:</span> the nine steps from your text to a streamed token, with real tensor shapes &rarr;
         </p>
       </Link>
 
       <div className="mt-4 grid gap-4 md:grid-cols-3">
-        <section className="flex flex-col rounded-xl border border-sky-500/30 bg-sky-500/[0.04] p-5 md:col-span-2">
+        <section className={`flex flex-col rounded-xl border border-sky-500/30 bg-sky-500/[0.04] p-5 ${isNew ? 'md:col-span-3' : 'md:col-span-2'}`}>
           <h2 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">Today&rsquo;s lesson</h2>
           {todays ? (
             <>
@@ -51,22 +58,18 @@ export function Home() {
           ) : (
             <p className="mt-2 text-slate-300">Everything written so far is done. New lessons appear here as they ship.</p>
           )}
-          <p className="mt-auto pt-4 text-sm text-slate-400">
-            {last ? (
-              <>
-                Continue where you left off:{' '}
-                <Link to={moduleHref(last)} className="text-sky-300 hover:underline">
-                  {last.title}
-                </Link>
-                {data.completed[last.id] && <span className="text-emerald-400"> (done)</span>}
-              </>
-            ) : (
-              'Your last lesson will show here.'
-            )}
-          </p>
+          {last && (
+            <p className="mt-auto pt-4 text-sm text-slate-400">
+              Continue where you left off:{' '}
+              <Link to={moduleHref(last)} className="text-sky-300 hover:underline">
+                {last.title}
+              </Link>
+              {data.completed[last.id] && <span className="text-emerald-400"> (done)</span>}
+            </p>
+          )}
         </section>
 
-        <section className="flex flex-col rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.04] p-5">
+        {!isNew && <section className="flex flex-col rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.04] p-5">
           <h2 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">Due for review</h2>
           <p className="mt-2 font-mono text-4xl text-slate-50">
             {due.length}
@@ -84,10 +87,10 @@ export function Home() {
               Review now
             </Link>
           )}
-        </section>
+        </section>}
       </div>
 
-      <section className="mt-4 flex flex-col gap-6 rounded-xl border border-slate-800 bg-slate-950/60 p-5 lg:flex-row lg:items-center">
+      {!isNew && <section className="mt-4 flex flex-col gap-6 rounded-xl border border-slate-800 bg-slate-950/60 p-5 lg:flex-row lg:items-center">
         <div className="grid shrink-0 grid-cols-4 gap-4 lg:grid-cols-2 lg:gap-x-8">
           <Stat label="Streak" value={streak} unit={streak === 1 ? 'day' : 'days'} />
           <Stat label="Longest" value={best} unit="days" />
@@ -98,7 +101,7 @@ export function Home() {
           <h2 className="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">Last 26 weeks</h2>
           <Heatmap activity={data.activity} today={today} />
         </div>
-      </section>
+      </section>}
 
       <h2 className="mt-12 text-sm font-semibold tracking-wider text-slate-500 uppercase">Tracks</h2>
       <div className="mt-3 grid gap-4 sm:grid-cols-2">

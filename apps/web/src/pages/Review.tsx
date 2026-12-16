@@ -1,15 +1,32 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { ALL_MODULES, moduleHref } from '@/content/curriculum'
-import { findQuestion } from '@/content/quizBank'
+import { QUIZ_BANK, findQuestion } from '@/content/quizBank'
 import { QuestionCard } from '@/components/lesson/Quiz'
 import { useProgress } from '@/lib/progress/store'
-import { BOX_INTERVAL_DAYS, cardStates, dueCards, type CardState } from '@/lib/review'
+import { BOX_INTERVAL_DAYS, cardStates, dueCards } from '@/lib/review'
+
+interface Item {
+  key: string
+  moduleId: string
+  questionId: string
+}
 
 export function Review() {
   const data = useProgress()
   // Freeze today's queue when the page opens, so answering a card does not reshuffle it.
-  const [queue] = useState<CardState[]>(() => dueCards(data.quiz, new Date()).filter((c) => findQuestion(c.moduleId, c.questionId)))
+  const [queue, setQueue] = useState<Item[]>(() => dueCards(data.quiz, new Date()).filter((c) => findQuestion(c.moduleId, c.questionId)))
+  const [practice, setPractice] = useState<string | null>(null)
+  const startPractice = (moduleId: string) => {
+    setQueue((QUIZ_BANK[moduleId] ?? []).map((q) => ({ key: `${moduleId}::${q.id}`, moduleId, questionId: q.id })))
+    setPractice(moduleId)
+    setIdx(0)
+    setScore(0)
+    setAnswered(null)
+  }
+  const practiceLessons = Object.keys(QUIZ_BANK)
+    .map((id) => ALL_MODULES.find((m) => m.id === id))
+    .filter((m) => m !== undefined)
   const [idx, setIdx] = useState(0)
   const [answered, setAnswered] = useState<boolean | null>(null)
   const [score, setScore] = useState(0)
@@ -29,17 +46,33 @@ export function Review() {
         <div className="mt-8 rounded-xl border border-slate-800 p-6 text-slate-300">
           <p className="font-medium text-slate-100">Nothing due today.</p>
           <p className="mt-1 text-sm text-slate-400">
-            {all.length === 0 ? 'Answer the quiz at the end of a lesson to start your review deck.' : `${all.length} cards in rotation. Come back tomorrow.`}
+            {all.length === 0 ? 'Your deck is empty. Practise a lesson now: every answer joins the schedule.' : `${all.length} cards in rotation. You can still practise a lesson now.`}
           </p>
-          <Link to="/" className="mt-4 inline-block text-sm text-sky-300 hover:underline">
-            Back to today
-          </Link>
+          <ul className="mt-4 flex flex-col gap-2">
+            {practiceLessons.map((m) => (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  onClick={() => startPractice(m.id)}
+                  className="flex w-full items-center justify-between rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/5 px-4 py-3 text-left hover:border-fuchsia-400"
+                >
+                  <span>
+                    <span className="block text-sm font-medium text-slate-100">Practise: {m.title}</span>
+                    <span className="block text-xs text-slate-500">{QUIZ_BANK[m.id]?.length} questions</span>
+                  </span>
+                  <span className="text-fuchsia-300" aria-hidden>
+                    &rarr;
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : card && question ? (
         <div className="mt-8">
           <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
             <span>
-              Card {idx + 1} of {queue.length}
+              {practice ? 'Practice' : 'Card'} {idx + 1} of {queue.length}
             </span>
             {lesson && (
               <Link to={moduleHref(lesson)} className="hover:text-slate-300">

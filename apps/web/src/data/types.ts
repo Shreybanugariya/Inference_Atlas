@@ -24,7 +24,11 @@ export interface LlamaStyleConfig extends Sourced {
 export interface HardwareSpec extends Sourced {
   id: string
   name: string
-  memoryGB?: number
-  memoryBandwidthTBs?: number
-  denseBf16Tflops?: number
+  memoryGB: number
+  memoryBandwidthTBs: number
+  /** As NVIDIA's table quotes it: with 2:4 structured sparsity. Dense is half. */
+  bf16TflopsSparse: number
+  fp8TflopsSparse: number
+  nvlinkGBs?: number
+  pcieGBs?: number
 }

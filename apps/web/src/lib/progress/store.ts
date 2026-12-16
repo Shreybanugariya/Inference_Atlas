@@ -54,6 +54,12 @@ export const progress = {
       activity: isFirstNote && text.trim() ? bumpActivity(state) : state.activity,
     })
   },
+  updateSetup(patch: Record<string, unknown>) {
+    commit({ ...state, setup: { ...(state.setup ?? {}), ...patch } })
+  },
+  resetSetup() {
+    commit({ ...state, setup: {} })
+  },
   exportJson: () => JSON.stringify(state, null, 2),
   importJson(json: string) {
     const parsed = JSON.parse(json) as ProgressData

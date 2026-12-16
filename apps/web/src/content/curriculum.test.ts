@@ -31,3 +31,14 @@ describe('curriculum integrity', () => {
     }
   })
 })
+
+describe('part ids', () => {
+  it('lettered part titles start with their own id', async () => {
+    const { TRACKS } = await import('./curriculum')
+    for (const t of TRACKS)
+      for (const p of t.parts) {
+        const m = /^([A-Z])\. /.exec(p.title)
+        if (m) expect(m[1], `${t.id}: ${p.title}`).toBe(p.id)
+      }
+  })
+})

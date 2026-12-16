@@ -9,11 +9,12 @@ import { Wordmark } from '@/components/ui/Logo'
 const HIDE_KEY = 'inference-atlas:hide-planned'
 const SHORT: Record<TrackId, string> = { inference: 'Inference', hardware: 'Hardware', finetune: 'Fine-tuning', ddia: 'DDIA' }
 
+/** Planned lessons are hidden by default until more of the course is written. */
 function readHide(): boolean {
   try {
-    return localStorage.getItem(HIDE_KEY) === '1'
+    return localStorage.getItem(HIDE_KEY) !== '0'
   } catch {
-    return false
+    return true
   }
 }
 
@@ -96,6 +97,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </div>
 
       <div className="mt-1">
+        {hidePlanned && track.parts.every((p) => p.modules.every((m) => m.status !== 'ready')) && (
+          <p className="px-2 py-3 text-xs text-slate-500">No lessons in this track are ready yet.</p>
+        )}
         {track.parts.map((part) => {
           const mods = hidePlanned ? part.modules.filter((m) => m.status === 'ready') : part.modules
           if (!mods.length) return null
@@ -128,6 +132,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           )
         })}
       </div>
+
+      {hidePlanned && (
+        <button type="button" onClick={toggleHide} className="mx-2 mt-1 rounded-md border border-dashed border-slate-800 px-2 py-1.5 text-left text-xs text-slate-500 hover:border-slate-700 hover:text-slate-300">
+          + {track.parts.reduce((a, p) => a + p.modules.filter((m) => m.status !== 'ready').length, 0)} more lessons coming soon
+        </button>
+      )}
 
       <div className="mt-4 flex items-center justify-between border-t border-slate-800 px-1 pt-4">
         <ThemeToggle />

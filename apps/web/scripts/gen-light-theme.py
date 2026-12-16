@@ -11,8 +11,8 @@ out = [
     '   Regenerate with scripts/gen-light-theme.py if you add a color family. */',
     ':root[data-theme="light"] {',
     '  color-scheme: light;',
-    '  --color-page: #eef2f7;',
-    '  --color-side: #ffffff;',
+    '  --color-page: #f4ecdf;',
+    '  --color-side: #fbf7f0;',
 ]
 for f in fams:
     for i, s in enumerate(steps):
