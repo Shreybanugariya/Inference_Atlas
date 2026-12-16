@@ -92,6 +92,20 @@ Llama 3.1 8B and a prefill / decode toggle. Later: a hardware overlay (where eac
 | Warm cream light theme (in the spirit of learn-arduino) | done |
 | `notebooks/` with `inference_memory_math.ipynb` and a Colab link from the lesson | done |
 
+## Phase 0.7: review round 3 (done)
+
+| Item | Status |
+|------|--------|
+| FLOPs = 2 x matmul parameters (embedding lookup excluded); tests updated (8B decode 15.01 GFLOPs, 1k-token prefill 15.17 ms on H100) | done |
+| PCIe stored per direction (`pcieGBsPerDirection: 64`); datasheet's 128 GB/s is both directions | done |
+| `kvShrinkFromWeightQuant` computed from two memory plans (BF16 vs INT4 weights) | done |
+| Tour: canvas first on phones and scrolled into view on Continue; story text above a collapsible map on desktop | done |
+| Tour canvas: 6 prompt columns, slots for upcoming output tokens, KV panel placed right after the grid | done |
+| Hardware overlay on automatically from "On the hardware" onward (user toggle overrides) | done |
+| Journey intro copy updated for the guided tour | done |
+| `inference/nn-basics` lesson: engine + 11 tests, 4 vizzes, 3 predictions, quiz, notebook | done |
+| Delete the legacy setup migration in `lib/workbench.ts` | todo after 2027-01-31 |
+
 ## Interactivity backlog (needs engines that do not exist yet)
 
 | Item | Build it with | Notes |
@@ -111,8 +125,8 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | # | Module | Status |
 |---|--------|--------|
 | 1 | inference/memory-math | done |
-| 1a | inference/nn-basics | next |
-| 1b | inference/training-vs-inference | todo |
+| 1a | inference/nn-basics | done |
+| 1b | inference/training-vs-inference | next |
 | 2 | inference/tokenization | todo |
 | 3 | inference/embeddings | todo |
 | 4 | inference/positions-rope | todo |
@@ -418,6 +432,8 @@ explain-back journal export; OG images; 3D embedding projector.
 | 2026-12-16 | Journey defaults to a guided tour (split view) with the nine panels as a second tab | Owner wants bbycroft-style interactivity on the page they show people | Claude |
 | 2026-12-16 | Journey costs use ideal efficiency: FLOPs = 2N per token, peak = dense BF16, time = max(compute, memory) | Teaches the bound clearly; simplifications labelled in the UI | Claude |
 | 2026-12-16 | User setup lives in ProgressData; theme and hide-planned stay device-local | Setup is user data and must sync with the future API | Claude |
+| 2026-12-16 | Forward FLOPs count matmul parameters only (no embedding table) | The embedding is a lookup; counting it overstated prefill time by about 7% for 8B | Claude |
+| 2026-12-16 | Link bandwidths stored per direction | Vendor tables add both directions; load-time math needs one way | Claude |
 
 ## Session log
 
@@ -447,3 +463,10 @@ explain-back journal export; OG images; 3D embedding projector.
   phone hero and TOC, first-visit home, review practice, cream light theme. 40 unit and 40
   Playwright tests pass. The learn-arduino site is blocked by the org's browser policy, so
   its style was inferred from its page text. Next: inference/nn-basics.
+- 2026-12-16, Claude: Review round 3 fixes (FLOPs exclude embedding, PCIe per direction,
+  real KV shrink computation, migration flagged for deletion), tour layout (canvas first
+  on phones, story above the map on desktop, wider grid, hardware overlay auto-on). Wrote
+  `inference/nn-basics`: neuron playground, layer-as-matmul stepper, activation plot, and a
+  backprop stepper on a 2-2-1 network (loss 0.72 -> 0.0022, hand-checked). 52 unit and 42
+  Playwright tests pass. GitHub repo is public and matches local; Claude still has no push
+  access. Next: inference/training-vs-inference.

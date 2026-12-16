@@ -55,14 +55,25 @@ test('search opens with Ctrl+K and finds a glossary term', async ({ page }) => {
 
 test('guided tour steps through chapters and animates decode', async ({ page }) => {
   await page.goto('/journey')
-  const nav = page.getByRole('navigation', { name: 'Tour chapters' })
-  await expect(nav).toBeVisible()
   await page.getByRole('button', { name: /Continue/ }).click()
   await expect(page.getByText('Chapter:').locator('..')).toContainText('Tokens')
+  await page.getByText('Map and all chapters').click()
+  const nav = page.getByRole('navigation', { name: 'Tour chapters' })
   await nav.getByRole('button', { name: 'Decode in motion' }).click()
+  // Hardware overlay is off before the hardware chapter, on from it onward.
+  await expect(page.getByLabel('Hardware overlay')).not.toBeChecked()
   const player = page.getByRole('region', { name: 'Decode in motion' })
   for (let i = 0; i < 6; i++) await player.getByRole('button', { name: 'Next step' }).click()
   await expect(player).toContainText('memory-bound')
+  await nav.getByRole('button', { name: 'On the hardware' }).click()
+  await expect(page.getByLabel('Hardware overlay')).toBeChecked()
+})
+
+test('nn-basics lesson: backprop stepper reaches the lower loss', async ({ page }) => {
+  await page.goto('/inference/nn-basics')
+  const player = page.getByRole('region', { name: /One training step/ })
+  for (let i = 0; i < 4; i++) await player.getByRole('button', { name: 'Next step' }).click()
+  await expect(player).toContainText('0.0022')
 })
 
 test('first visit hides empty stats, review offers practice', async ({ page }) => {

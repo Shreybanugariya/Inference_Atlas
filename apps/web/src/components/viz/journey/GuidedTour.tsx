@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useReducedMotion } from 'motion/react'
 import { HARDWARE, denseBf16Tflops, getHardware } from '@/data/hardware'
@@ -38,8 +38,8 @@ const CHAPTERS: Chapter[] = [
     body: ({ model, T }) => (
       <>
         <p>
-          This tour follows your prompt through {model.name}, one component at a time, then runs it in motion. The diagram on the left is the map; the canvas on the right shows
-          the actual tensors. Your prompt is {T} tokens.
+          This tour follows your prompt through {model.name}, one component at a time, then runs it in motion. The canvas shows the actual tensors; open &ldquo;Map and all
+          chapters&rdquo; below for the model diagram and to jump anywhere. Your prompt is {T} tokens.
         </p>
         <p>
           Columns on the canvas are tokens. Rows are the stages each token passes through. Amber cells are activations being computed right now; green cells are keys and values kept
@@ -252,17 +252,24 @@ export const ILLUSTRATIVE_OUTPUT = ' Sunlight is a mix of colors, and air scatte
 export function GuidedTour({ model, promptTokens, outTokenPieces }: { model: LlamaStyleConfig; promptTokens: { id: number; text: string }[]; outTokenPieces: string[] | null }) {
   const [idx, setIdx] = useState(0)
   const [hwId, setHwId] = useState('h100-sxm')
-  const [showHw, setShowHw] = useState(false)
+  // null = automatic: off for the components chapters, on from "On the hardware" onward.
+  const [showHw, setShowHw] = useState<boolean | null>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
   const reduced = Boolean(useReducedMotion())
   const hw = getHardware(hwId)
   const chapter = CHAPTERS[idx]!
   const T = Math.max(1, promptTokens.length)
-  const outTokens = useMemo(() => (outTokenPieces ?? ILLUSTRATIVE_OUTPUT.split(/(?= )/)).slice(0, 7), [outTokenPieces])
+  const outTokens = useMemo(() => (outTokenPieces ?? ILLUSTRATIVE_OUTPUT.split(/(?= )/)).slice(0, 6), [outTokenPieces])
   const frames = useMemo(() => buildFrames(model, hw, T, outTokens), [model, hw, T, outTokens])
   const ctx: Ctx = { model, hw, T, outTokens }
-  const hardwareOn = showHw || chapter.canvas === 'hardware'
+  const hwChapter = CHAPTERS.findIndex((c) => c.id === 'hardware')
+  const hardwareOn = showHw ?? idx >= hwChapter
 
-  const go = (i: number) => setIdx(Math.max(0, Math.min(CHAPTERS.length - 1, i)))
+  const go = (i: number) => {
+    setIdx(Math.max(0, Math.min(CHAPTERS.length - 1, i)))
+    // On phones the canvas sits above the story; bring it into view so the change is visible.
+    if (window.matchMedia('(max-width: 1023px)').matches) canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -271,6 +278,7 @@ export function GuidedTour({ model, promptTokens, outTokenPieces }: { model: Lla
       if (t && (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName) || t.closest('[aria-label="Tour animation"]'))) return
       e.preventDefault()
       setIdx((i) => Math.min(CHAPTERS.length - 1, i + 1))
+      if (window.matchMedia('(max-width: 1023px)').matches) canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -287,7 +295,7 @@ export function GuidedTour({ model, promptTokens, outTokenPieces }: { model: Lla
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,23rem)_minmax(0,1fr)]">
       {/* Left: map, chapters, narrative */}
-      <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-950/60 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+      <div className="order-2 flex flex-col rounded-xl border border-slate-800 bg-slate-950/60 lg:order-1 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
         <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
           <button type="button" onClick={() => go(idx - 1)} disabled={idx === 0} aria-label="Previous chapter" className="rounded-md border border-slate-700 px-2.5 py-1 text-slate-200 disabled:opacity-30">
             &lsaquo;
@@ -306,7 +314,12 @@ export function GuidedTour({ model, promptTokens, outTokenPieces }: { model: Lla
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex gap-2 border-b border-slate-800 p-3">
+          <div className="lesson px-4 pt-1 pb-2 text-[0.95rem] [&_p]:my-3">{chapter.body(ctx)}</div>
+          <details className="group border-t border-slate-800">
+            <summary className="cursor-pointer px-4 py-2.5 text-sm text-slate-400 select-none hover:text-slate-200">
+              Map and all chapters <span className="text-slate-600">({idx + 1} of {CHAPTERS.length})</span>
+            </summary>
+          <div className="flex gap-2 border-t border-slate-800 p-3">
             <div className="w-[44%] shrink-0">
               <Schematic active={chapter.parts} numLayers={model.numLayers} onPick={pickPart} />
             </div>
@@ -331,7 +344,7 @@ export function GuidedTour({ model, promptTokens, outTokenPieces }: { model: Lla
               ))}
             </nav>
           </div>
-          <div className="lesson px-4 pb-2 text-[0.95rem] [&_p]:my-3">{chapter.body(ctx)}</div>
+          </details>
         </div>
         <div className="flex gap-2 border-t border-slate-800 p-3">
           <button
@@ -348,11 +361,11 @@ export function GuidedTour({ model, promptTokens, outTokenPieces }: { model: Lla
         </div>
       </div>
 
-      {/* Right: canvas */}
-      <div className="min-w-0">
+      {/* Right: canvas (first on phones, so Continue changes something you can see) */}
+      <div ref={canvasRef} className="order-1 min-w-0 scroll-mt-16 lg:order-2">
         <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
           <label className="flex items-center gap-2 text-slate-300">
-            <input type="checkbox" checked={hardwareOn} disabled={chapter.canvas === 'hardware'} onChange={(e) => setShowHw(e.target.checked)} className="accent-sky-400" />
+            <input type="checkbox" checked={hardwareOn} onChange={(e) => setShowHw(e.target.checked)} className="accent-sky-400" />
             Hardware overlay
           </label>
           <label className="flex items-center gap-2 text-slate-400">

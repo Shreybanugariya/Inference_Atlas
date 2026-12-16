@@ -33,9 +33,10 @@ export function Journey() {
         From your prompt to my output
       </h1>
       <p className="mt-3 max-w-3xl text-slate-300">
-        Nine steps, drawn like an IKEA manual: each panel lists the parts it uses (which weight
-        matrices), what goes in, what comes out, and where it runs. Shapes are real for the model
-        you pick. Type your own prompt and watch it change panels 1 to 3.
+        Follow your prompt through the model step by step: the guided tour explains each part and
+        then animates prefill and decode on a GPU. The nine-panel view is the same journey as an
+        IKEA-style reference sheet. Shapes are real for the model you pick, and both views use your
+        prompt.
       </p>
 
       <div className="mt-6 grid gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 md:grid-cols-[1fr_16rem]">

@@ -16,14 +16,15 @@ interface Props {
   reduced?: boolean
 }
 
-const W = 840
-const COL_W = 44
-const X0 = 84
-const MAX_PROMPT_COLS = 5
+const COL_W = 50
+const X0 = 92
+const MAX_PROMPT_COLS = 6
+const MAX_OUT_COLS = 6
 const ROW_Y: Record<(typeof ROWS)[number], number> = { embed: 122, layer1: 172, layer2: 206, layer3: 240, layerN: 292, lmhead: 346, sample: 398 }
 const LAYER_ROWS = ['layer1', 'layer2', 'layer3', 'layerN'] as const
-const KV_X = 636
-const KV_STEP = 15
+const KV_X = X0 + (MAX_PROMPT_COLS + MAX_OUT_COLS) * COL_W + 26
+const KV_STEP = 16
+const W = KV_X + (MAX_PROMPT_COLS + MAX_OUT_COLS) * KV_STEP + 16
 const ILLUSTRATIVE_PROBS = [0.62, 0.14, 0.09, 0.05, 0.03]
 
 const short = (t: string) => {
@@ -60,7 +61,8 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
   const shownPrompt = promptTokens.slice(-MAX_PROMPT_COLS)
   const hiddenPrompt = T - shownPrompt.length
   const generated = f?.generated ?? 0
-  const outShown = outTokens.slice(0, generated)
+  const outShown = outTokens.slice(0, Math.min(generated, MAX_OUT_COLS))
+  const futureSlots = Math.max(0, Math.min(outTokens.length, MAX_OUT_COLS) - outShown.length)
   const cols = [...shownPrompt.map((t) => ({ text: t.text, id: t.id as number | null, out: false })), ...outShown.map((t) => ({ text: t, id: null, out: true }))]
   const promptCols = shownPrompt.length
   const colX = (i: number) => X0 + i * COL_W
@@ -105,7 +107,7 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
         ['LM head', ROW_Y.lmhead],
         ['sample', ROW_Y.sample],
       ].map(([label, y], i) => (
-        <text key={String(label)} x={X0 - 8} y={Number(y) + 15} textAnchor="end" fontSize="13" className={highlightRows.includes(i === 0 ? 'tokens' : ROWS[i - 1] ?? '') ? 'fill-cyan-300' : 'fill-slate-500'}>
+        <text key={String(label)} x={X0 - 8} y={Number(y) + 15} textAnchor="end" fontSize="14" className={highlightRows.includes(i === 0 ? 'tokens' : ROWS[i - 1] ?? '') ? 'fill-cyan-300' : 'fill-slate-500'}>
           {label}
         </text>
       ))}
@@ -126,7 +128,7 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
       )}
 
       {hiddenPrompt > 0 && (
-        <text x={X0 + 2} y={30} fontSize="12" className="fill-slate-500">
+        <text x={X0 - 84} y={30} fontSize="12" className="fill-slate-500">
           +{hiddenPrompt} earlier prompt {hiddenPrompt === 1 ? "token" : "tokens"} (processed too)
         </text>
       )}
@@ -134,8 +136,8 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
       {/* token chips */}
       {cols.map((c, i) => (
         <g key={`tok-${i}`} transform={`translate(${colX(i)}, 40)`}>
-          <rect width={COL_W - 6} height="22" rx="4" fill={c.out ? CONCEPT.kvCache : CONCEPT.tokens} fillOpacity={mode === 'tokens' || c.out ? 0.3 : 0.16} stroke={c.out ? CONCEPT.kvCache : CONCEPT.tokens} strokeOpacity="0.7" />
-          <text x={(COL_W - 6) / 2} y="15" textAnchor="middle" fontSize="12" fontFamily="ui-monospace, monospace" className="fill-slate-100">
+          <rect width={COL_W - 6} height="24" rx="4" fill={c.out ? CONCEPT.kvCache : CONCEPT.tokens} fillOpacity={mode === 'tokens' || c.out ? 0.3 : 0.16} stroke={c.out ? CONCEPT.kvCache : CONCEPT.tokens} strokeOpacity="0.7" />
+          <text x={(COL_W - 6) / 2} y="17" textAnchor="middle" fontSize="13.5" fontFamily="ui-monospace, monospace" className="fill-slate-100">
             {short(c.text)}
           </text>
           {mode === 'tokens' && c.id !== null && (
@@ -145,6 +147,21 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
           )}
         </g>
       ))}
+
+      {/* slots for tokens not generated yet */}
+      {Array.from({ length: futureSlots }).map((_, i) => (
+        <g key={`future-${i}`} transform={`translate(${colX(cols.length + i)}, 40)`}>
+          <rect width={COL_W - 6} height="24" rx="4" fill="none" className="stroke-slate-700" strokeDasharray="3 3" />
+          <text x={(COL_W - 6) / 2} y="17" textAnchor="middle" fontSize="13" className="fill-slate-600">
+            ?
+          </text>
+        </g>
+      ))}
+      {cols.length === promptCols && futureSlots > 0 && (
+        <text x={colX(promptCols)} y={30} fontSize="12" className="fill-slate-500">
+          output tokens appear here, one per pass
+        </text>
+      )}
 
       {/* activation cells */}
       {cols.map((_, c) =>
@@ -157,7 +174,7 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
               x={colX(c)}
               y={ROW_Y[r]}
               width={COL_W - 6}
-              height="22"
+              height="24"
               rx="3"
               fill={lit ? CONCEPT.activations : 'transparent'}
               fillOpacity={lit ? (wave === ri ? 0.95 : 0.45) : 0}
@@ -205,13 +222,13 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
           const reading = f?.phase === 'decode' && wave === ri
           return (
             <g key={`kv-${r}`}>
-              {cols.slice(0, 13).map((_, c) => (
+              {cols.slice(0, MAX_PROMPT_COLS + MAX_OUT_COLS).map((_, c) => (
                 <rect
                   key={c}
                   x={KV_X + c * KV_STEP}
                   y={ROW_Y[r] + 4}
-                  width="12"
-                  height="12"
+                  width="13"
+                  height="13"
                   rx="2"
                   fill={kvFilled(c, ri) ? CONCEPT.kvCache : 'transparent'}
                   fillOpacity={kvFilled(c, ri) ? (reading && doneBefore(c) ? 1 : 0.55) : 0}
@@ -220,7 +237,7 @@ export function TourCanvas({ mode, frame, promptTokens, outTokens, model, hw, sh
               ))}
               {reading &&
                 cols.map((_, c) =>
-                  doneBefore(c) && c < 13 ? (
+                  doneBefore(c) && c < MAX_PROMPT_COLS + MAX_OUT_COLS ? (
                     <path key={`rd-${c}`} d={`M${colX(lastActive) + COL_W - 6} ${ROW_Y[r] + 11} L${KV_X + c * KV_STEP + 6} ${ROW_Y[r] + 11}`} className="stroke-emerald-400/25" strokeWidth="1" />
                   ) : null,
                 )}

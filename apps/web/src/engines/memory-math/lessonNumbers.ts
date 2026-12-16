@@ -1,5 +1,5 @@
 import { getModel } from '@/data/models'
-import { kvBytesPerToken, totalParams, weightBytes } from '.'
+import { kvBytesPerToken, planMemory, totalParams, weightBytes } from '.'
 
 /**
  * Every number the memory-math lesson states in prose or in Predict blocks, computed
@@ -17,6 +17,13 @@ export const MM = {
   l8Kv8kGB: round((kvBytesPerToken(l8, 'bf16') * 8192) / 1e9),
   /** Weight memory saved by going BF16 -> INT4. */
   l8Int4SavingGB: round((weightBytes(l8, 'bf16') - weightBytes(l8, 'int4')) / 1e9),
-  /** KV cache shrink factor when only the weights are quantized: always 1. */
-  kvShrinkFromWeightQuant: kvBytesPerToken(l8, 'bf16') / kvBytesPerToken(l8, 'bf16'),
+  /**
+   * KV cache shrink factor when the weights go BF16 -> INT4 and the KV cache stays BF16,
+   * for one 128k-token request. Computed from two full memory plans, so a bug that tied
+   * KV size to weight precision would show up here.
+   */
+  kvShrinkFromWeightQuant: (() => {
+    const base = { model: l8, kvDtype: 'bf16' as const, contextTokens: 131072, batch: 1, gpuMemoryGB: 80, overheadGB: 0 }
+    return planMemory({ ...base, weightDtype: 'bf16' }).kvGB / planMemory({ ...base, weightDtype: 'int4' }).kvGB
+  })(),
 } as const

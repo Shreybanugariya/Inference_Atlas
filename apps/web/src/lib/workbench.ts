@@ -63,7 +63,9 @@ export function useWorkbench(): Workbench {
   return useMemo(() => sanitizeWorkbench(setup), [setup])
 }
 
-// One-time migration from the pre-progress-store key (local builds before this change).
+// One-time migration from the pre-progress-store key (local builds before 2026-12-16).
+// TEMPORARY: delete this block after 2027-01-31 (tracked in docs/ROADMAP.md). It is the only
+// direct localStorage read of user data outside lib/progress.
 try {
   const legacy = localStorage.getItem('inference-atlas:workbench:v1')
   if (legacy && !progress.get().setup) progress.updateSetup(JSON.parse(legacy) as Record<string, unknown>)

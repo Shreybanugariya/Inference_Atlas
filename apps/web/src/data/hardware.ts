@@ -12,7 +12,7 @@ export const HARDWARE: HardwareSpec[] = [
     bf16TflopsSparse: 1979,
     fp8TflopsSparse: 3958,
     nvlinkGBs: 900,
-    pcieGBs: 128,
+    pcieGBsPerDirection: 64, // datasheet: 128 GB/s PCIe Gen5, both directions combined
     source: 'https://www.nvidia.com/en-us/data-center/h100/',
     verifiedOn: '2026-12-16',
     verified: true,
@@ -26,7 +26,7 @@ export const HARDWARE: HardwareSpec[] = [
     bf16TflopsSparse: 1979,
     fp8TflopsSparse: 3958,
     nvlinkGBs: 900,
-    pcieGBs: 128,
+    pcieGBsPerDirection: 64, // datasheet: 128 GB/s PCIe Gen5, both directions combined
     source: 'https://www.nvidia.com/en-us/data-center/h200/',
     verifiedOn: '2026-12-16',
     verified: true,

@@ -30,5 +30,6 @@ export interface HardwareSpec extends Sourced {
   bf16TflopsSparse: number
   fp8TflopsSparse: number
   nvlinkGBs?: number
-  pcieGBs?: number
+  /** One direction. NVIDIA's tables add both directions together (e.g. 128 GB/s for Gen5 x16). */
+  pcieGBsPerDirection?: number
 }

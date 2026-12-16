@@ -76,6 +76,9 @@ the definition of done.
   Never type a computed number into MDX by hand. A test pins each exported value.
 - Show a spec from `src/data/` with `SourcedValue` (source on hover, "unverified" badge when
   `verified: false`). NVIDIA quotes Tensor Core FLOPS with sparsity; use `denseBf16Tflops()`.
+- FLOPs per token = 2 x matmul parameters (`matmulParams()`: everything except the
+  embedding table, which is a lookup). Link bandwidths (PCIe, NVLink) are stored per
+  direction; vendor tables usually add both directions together.
 - Components in `components/viz/` only draw engine output. No formulas in components.
 - One engine can feed several views (memory-math feeds its lesson, KV cache, and planners).
 

@@ -11,3 +11,4 @@ lesson's tested engine.
 | Notebook | Lesson | GPU |
 |---|---|---|
 | `inference_memory_math.ipynb` | inference/memory-math | No |
+| `inference_nn_basics.ipynb` | inference/nn-basics | No |

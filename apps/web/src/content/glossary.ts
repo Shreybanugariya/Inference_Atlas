@@ -46,6 +46,12 @@ export const GLOSSARY: GlossaryTerm[] = [
   { id: 'rdma', term: 'RDMA', expansion: 'Remote direct memory access', short: 'A network card reading or writing another machine’s memory without involving either CPU. Used by InfiniBand and RoCE between GPU servers.', href: '/hardware/infiniband-rdma' },
   { id: 'mig', term: 'MIG', expansion: 'Multi-Instance GPU', short: 'Hardware partitioning of one NVIDIA GPU into isolated slices, each with its own compute and memory.', href: '/hardware/mig-streams-mps' },
   { id: 'tensor-parallel', term: 'Tensor parallelism', short: 'Splitting each layer’s weight matrices across GPUs. GPUs exchange partial results (all-reduce) after attention and after the MLP in every layer.', href: '/inference/parallelism' },
+  { id: 'neuron', term: 'Neuron', short: 'Multiplies each input by a weight, adds them up with a bias, and passes the sum through an activation function. A layer of neurons is one matrix multiply.', href: '/inference/nn-basics' },
+  { id: 'activation-function', term: 'Activation function', short: 'A nonlinear function applied after a layer (ReLU, GELU, SiLU). Without it, stacked layers collapse into a single linear layer.', href: '/inference/nn-basics' },
+  { id: 'relu', term: 'ReLU', expansion: 'Rectified linear unit', short: 'max(0, z): passes positive values, zeroes negative ones. The simplest common activation function.', href: '/inference/nn-basics' },
+  { id: 'backprop', term: 'Backpropagation', short: 'Applying the chain rule from the loss back through the network to get the gradient of the loss with respect to every weight. Only used in training.', href: '/inference/nn-basics' },
+  { id: 'gradient-descent', term: 'Gradient descent', short: 'Updating each weight a small step against its gradient so the loss goes down. The learning rate sets the step size.', href: '/inference/nn-basics' },
+  { id: 'parameters', term: 'Parameters', short: 'All learned numbers in a model: weights and biases (and norm scales). "8B" means about 8 billion of them.', href: '/inference/memory-math' },
 ]
 
 export const GLOSSARY_BY_ID: Record<string, GlossaryTerm> = Object.fromEntries(GLOSSARY.map((t) => [t.id, t]))

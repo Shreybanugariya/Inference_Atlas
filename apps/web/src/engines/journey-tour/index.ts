@@ -2,10 +2,14 @@ import type { HardwareSpec, LlamaStyleConfig } from '@/data/types'
 import { denseBf16Tflops } from '@/data/hardware'
 import { formatBytes, kvBytesPerToken, totalParams, weightBytes, type Dtype } from '@/engines/memory-math'
 
+/** Parameters that take part in matrix multiplies (everything but the embedding lookup). */
+export const matmulParams = (m: LlamaStyleConfig) => totalParams(m) - m.vocabSize * m.hiddenSize
+
 /**
  * Numbers for the guided journey: what one prefill pass and each decode step cost on a
  * given GPU, at ideal efficiency. Simplifications (labelled in the UI):
- * - FLOPs per token = 2 x parameters (attention-score FLOPs, which grow with context, are left out).
+ * - FLOPs per token = 2 x matmul parameters: all parameters except the embedding table, which is
+ *   a lookup, not a multiply. Attention-score FLOPs, which grow with context, are left out.
  * - Peak = dense BF16 Tensor Core throughput; real serving reaches a fraction of it.
  * - Bytes per pass = all weights once + the KV cache read by attention.
  * - Time = max(compute time, memory time): perfect overlap of math and memory traffic.
@@ -23,7 +27,7 @@ export interface PassCost {
 }
 
 export function passCost(model: LlamaStyleConfig, hw: HardwareSpec, tokens: number, contextTokens: number, weightDtype: Dtype = 'bf16', kvDtype: Dtype = 'bf16'): PassCost {
-  const flops = 2 * totalParams(model) * tokens
+  const flops = 2 * matmulParams(model) * tokens
   const bytes = weightBytes(model, weightDtype) + kvBytesPerToken(model, kvDtype) * contextTokens
   const computeMs = (flops / (denseBf16Tflops(hw) * 1e12)) * 1000
   const memoryMs = (bytes / (hw.memoryBandwidthTBs * 1e12)) * 1000

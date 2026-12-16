@@ -77,7 +77,9 @@ export const TRACKS: Track[] = [
         title: 'Start here: neural network foundations',
         modules: [
           p('nn-basics', 'What a neural network actually is', 'A neuron, weights, a layer as one matrix multiply, activation functions, and backprop at a glance. Where the neural network sits inside an LLM.', 30, {
+            status: 'ready',
             journey: ['embed', 'blocks', 'lmhead'],
+            hardware: ['tensor'],
             covers: 'Where neural networks come into play',
           }),
           p('training-vs-inference', 'Training vs inference', 'Forward pass only vs forward plus backward. Gradients, optimizer state, and stored activations: why mixed-precision training with Adam needs about 16 bytes per parameter vs 2 for BF16 inference.', 25, {

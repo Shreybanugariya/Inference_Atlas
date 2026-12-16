@@ -1,0 +1,216 @@
+import { NeuronPlayground } from '@/components/viz/nn-basics/NeuronPlayground'
+import { LayerAsMatmul } from '@/components/viz/nn-basics/LayerAsMatmul'
+import { ActivationMatters } from '@/components/viz/nn-basics/ActivationMatters'
+import { BackpropStepper } from '@/components/viz/nn-basics/BackpropStepper'
+import { quiz } from './nn-basics.quiz'
+import { NN } from '@/engines/nn-basics/lessonNumbers'
+
+## Why it matters
+
+"The neural network" inside an LLM is not mysterious. It is {NN.matricesPerToken} weight matrices that every token is multiplied through, with a simple nonlinear function between some of them. Llama 3.1 8B's {NN.l8Params.toLocaleString('en-US')} <Term id="parameters">parameters</Term> are the numbers inside those matrices.
+
+Once you see that a layer is one matrix multiply, the rest of inference engineering follows: why GPUs (they multiply matrices fast), why memory bandwidth matters (the matrices have to be read), and why training costs so much more than inference (it runs the network backwards too).
+
+## Theory
+
+### 1. One neuron
+
+A <Term id="neuron">neuron</Term> takes some inputs, multiplies each by a weight, adds them up with a bias, and passes the sum through an <Term id="activation-function">activation function</Term>:
+
+$$
+z = w_1 x_1 + w_2 x_2 + w_3 x_3 + b, \qquad y = f(z)
+$$
+
+The weights and the bias are learned. The activation $f$ is fixed: <Term id="relu">ReLU</Term> is $\max(0, z)$, and Llama uses SiLU, $z \cdot \sigma(z)$, a smooth version. Move the sliders:
+
+<NeuronPlayground />
+
+<Callout type="intuition">
+A weight says how much an input matters and in which direction. A big positive weight means "this input pushes me up"; a negative one means "this input pushes me down". Training is the search for good weights.
+</Callout>
+
+### 2. A layer is a matrix multiply
+
+Put many neurons side by side, all reading the same inputs. Each neuron's weights form one row of a matrix $W$, and the whole layer is:
+
+$$
+\mathbf{y} = W \mathbf{x} + \mathbf{b}
+$$
+
+Step through it: each output is one row of $W$ dotted with $\mathbf{x}$.
+
+<LayerAsMatmul />
+
+<Predict
+  question="Llama 3.1 8B's MLP up-projection is a layer with 4,096 inputs and 14,336 neurons, no biases. How many weights does that one layer have?"
+  answer={NN.upProjWeights}
+  unit="weights"
+  explain={`4,096 x 14,336 = ${NN.upProjWeights.toLocaleString('en-US')}. One matrix. The model has three of these per layer, times ${NN.layers} layers.`}
+/>
+
+This is why GPUs matter. A matrix multiply is millions of independent multiply-adds, and a GPU's Tensor Cores are hardware for exactly that.
+
+### 3. Why the activation function is essential
+
+If you stack two layers with nothing between them, you get $W_2 (W_1 \mathbf{x}) = (W_2 W_1) \mathbf{x}$: one matrix again. A hundred linear layers can only draw a straight line.
+
+<Predict
+  question="You stack two layers with no activation function between them. They are mathematically equivalent to how many single layers?"
+  answer={NN.stackedLinearEquivalent}
+  unit="layer(s)"
+  tolerancePct={5}
+  explain="One. The product of two matrices is a matrix. Depth only helps if something nonlinear sits between the layers."
+/>
+
+Here is a network with one input, three hidden neurons, and one output. Switch the activation off and watch every shape collapse into a line:
+
+<ActivationMatters />
+
+### 4. Learning: forward, loss, backward, update
+
+How do the weights get good values? Training repeats four steps:
+
+1. **Forward**: run the input through the network to get an output.
+2. **Loss**: measure how wrong it is, for example $\frac{1}{2}(y - \text{target})^2$.
+3. **Backward** (<Term id="backprop">backpropagation</Term>): use the chain rule to find, for every weight, how much the loss would change if that weight moved a little. That number is the weight's gradient.
+4. **Update** (<Term id="gradient-descent">gradient descent</Term>): move every weight a small step against its gradient.
+
+<Predict
+  question={`On the 2-2-1 network below, the loss starts at ${NN.lossBefore}. After ONE gradient step with learning rate 0.1, what will the loss be?`}
+  answer={NN.lossAfter}
+  unit=""
+  explain={`It falls to ${NN.lossAfter}. A single step on a single example is dramatic; real training averages over huge batches and takes many small steps.`}
+/>
+
+<BackpropStepper />
+
+<Callout type="gotcha" title="Inference is only step 1">
+Serving a model runs the forward pass with frozen weights. No loss, no gradients, no updates. That is why inference needs about 2 bytes per parameter in BF16, while training also stores gradients and optimizer state (the next lesson, training vs inference).
+</Callout>
+
+### 5. Where the neural network sits inside an LLM
+
+Every part of the prompt-to-output journey that uses learned weights is this same machinery, at a much larger size. For Llama 3.1 8B:
+
+| Part | What it is | Shapes |
+|---|---|---|
+| Embedding | A learned table; using it is a row lookup (a one-hot vector times the matrix) | <ShapeTag name="embed" shape={[128256, NN.hidden]} concept="weights" /> |
+| Attention projections | Four layers per block: $W_q, W_k, W_v, W_o$ | <ShapeTag name="W_q" shape={[NN.hidden, NN.hidden]} concept="weights" /> |
+| MLP | Three layers per block with SiLU between: gate, up, down | <ShapeTag name="W_up" shape={[NN.hidden, NN.ffn]} concept="weights" /> |
+| LM head | One final layer: vector to one score per vocabulary entry | <ShapeTag name="lm_head" shape={[NN.hidden, 128256]} concept="weights" /> |
+
+Repeated over {NN.layers} blocks, that is {NN.matricesPerToken} weight matrices per token. The MLPs alone hold {Math.round(NN.mlpShare * 100)}% of the parameters. During inference, a token's vector is multiplied through all of them, every time.
+
+<Callout type="simplified">
+Attention also does matrix math that has no learned weights (multiplying queries by keys, and attention scores by values), and RMSNorm has small learned scale vectors. The attention lesson covers both.
+</Callout>
+
+## Code
+
+The worked example above, in NumPy. Each line maps to a step in the stepper:
+
+```python
+import numpy as np
+
+# The worked example from this lesson: 2 inputs -> 2 hidden (ReLU) -> 1 output
+x = np.array([1.0, 2.0])
+target = 1.0
+W1 = np.array([[0.5, -0.1],
+               [0.2,  0.4]])   # one row per hidden neuron
+b1 = np.zeros(2)
+W2 = np.array([1.0, -0.5])
+b2 = 0.0
+lr = 0.1
+
+def forward(W1, b1, W2, b2):
+    z1 = W1 @ x + b1           # a layer is a matrix multiply
+    h = np.maximum(0, z1)      # ReLU
+    y = W2 @ h + b2
+    loss = 0.5 * (y - target) ** 2
+    return z1, h, y, loss
+
+z1, h, y, loss = forward(W1, b1, W2, b2)
+print("hidden z:", z1, " output y:", round(y, 4), " loss:", round(loss, 4))
+
+# Backward pass: chain rule, from the loss back to every weight
+dy = y - target
+dW2, db2 = dy * h, dy
+dh = dy * W2
+dz1 = dh * (z1 > 0)          # ReLU lets gradient through only where z > 0
+dW1, db1 = np.outer(dz1, x), dz1
+print("dW2:", dW2, " dW1:", dW1.tolist())
+
+# One gradient-descent step
+W1, b1, W2, b2 = W1 - lr * dW1, b1 - lr * db1, W2 - lr * dW2, b2 - lr * db2
+_, _, y2, loss2 = forward(W1, b1, W2, b2)
+print("after one step: y =", round(y2, 5), " loss =", round(loss2, 5))
+```
+
+Output:
+
+```text
+hidden z: [0.3 1. ]  output y: -0.2  loss: 0.72
+dW2: [-0.36 -1.2 ]  dW1: [[-1.2, -2.4], [0.6, 1.2]]
+after one step: y = 0.93352  loss = 0.00221
+```
+
+[Open this as a notebook in Colab](https://colab.research.google.com/github/Shreybanugariya/Learn_Inference_Engineering/blob/main/notebooks/inference_nn_basics.ipynb) (no GPU needed). Frameworks like PyTorch do the backward pass for you (autograd), but it is exactly this chain rule.
+
+## Numbers to remember
+
+<NumbersTable
+  rows={[
+    { what: 'Weight matrices a token passes through, Llama 3.1 8B', value: String(NN.matricesPerToken), sourceLabel: 'derived from config.json' },
+    { what: 'Weights in one MLP up-projection (4,096 x 14,336)', value: NN.upProjWeights.toLocaleString('en-US'), sourceLabel: 'derived' },
+    { what: 'Share of parameters in the MLPs, Llama 3.1 8B', value: `${Math.round(NN.mlpShare * 100)}%`, sourceLabel: 'derived' },
+    { what: 'Forward-pass FLOPs per token', value: 'about 2 per matmul parameter', sourceLabel: 'one multiply + one add per weight' },
+    { what: 'Activation in Llama models', value: 'SiLU (inside SwiGLU)', source: 'https://huggingface.co/unsloth/Meta-Llama-3.1-8B/blob/main/config.json', sourceLabel: 'config.json: hidden_act' },
+  ]}
+/>
+
+## Interview angle
+
+<Callout type="interview" title="Explain what happens, computationally, when a model processes one token">
+Answer out loud before reading on.
+
+The token ID selects a row of the embedding matrix. That vector is multiplied through each block's weight matrices: four attention projections, attention itself mixing in earlier tokens, then three MLP matrices with a SiLU in between, with residual adds and norms around them. After the last block, the LM head turns the vector into one score per vocabulary entry. Nearly all of the work is matrix multiplies against weights that must be read from GPU memory, about 2 FLOPs per weight per token. Mentioning that last point shows you understand why inference is a hardware problem.
+</Callout>
+
+## Check yourself
+
+<Quiz questions={quiz} />
+
+<ExplainBack
+  prompt="In your own words: what is a neural network made of, and where does it sit inside an LLM?"
+  keyPoints={[
+    { label: 'A neuron is a weighted sum plus bias, then an activation', match: [['weight'], ['sum', 'add', 'multiply', 'dot']] },
+    { label: 'A layer of neurons is one matrix multiply', match: [['matrix', 'matmul'], ['layer', 'multiply']] },
+    { label: 'Activations (ReLU, SiLU) stop layers collapsing into one linear map', match: [['activation', 'relu', 'silu', 'nonlinear', 'non-linear']] },
+    { label: 'In an LLM: embedding, attention projections, MLP, LM head', match: [['attention', 'mlp', 'embedding', 'lm head', 'block']] },
+  ]}
+/>
+
+## Go deeper
+
+<Sources
+  items={[
+    {
+      title: 'But what is a Neural Network? (3Blue1Brown)',
+      url: 'https://www.3blue1brown.com/lessons/neural-networks',
+      kind: 'video',
+      why: 'The best visual introduction to neurons, weights, biases, and layers as matrix math.',
+    },
+    {
+      title: 'Neural Networks: Zero to Hero (Andrej Karpathy)',
+      url: 'https://karpathy.ai/zero-to-hero.html',
+      kind: 'video',
+      why: 'Lecture 1 builds backpropagation from scratch; later lectures build up to GPT.',
+    },
+    {
+      title: 'micrograd',
+      url: 'https://github.com/karpathy/micrograd',
+      kind: 'repo',
+      why: 'A tiny autograd engine. Read it after this lesson: it is the backward pass you just stepped through, generalized.',
+    },
+  ]}
+/>
