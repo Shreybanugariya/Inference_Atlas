@@ -22,10 +22,12 @@ export interface Panel {
   runsOn: string
   learned: boolean
   modules: { href: string; label: string }[]
+  /** Real token pieces for the tokenizer panel, when available. */
+  tokens?: { id: number; text: string }[]
 }
 
 /** The nine assembly steps, with real shapes for the given model. T = tokens processed this pass. */
-export function buildPanels(c: LlamaStyleConfig, phase: Phase): Panel[] {
+export function buildPanels(c: LlamaStyleConfig, phase: Phase, prompt = 'Why is the sky blue?', tokens?: { id: number; text: string }[]): Panel[] {
   const T: number | string = phase === 'prefill' ? 'T' : 1
   const d = c.hiddenSize
   const kvH = c.numKvHeads
@@ -36,7 +38,7 @@ export function buildPanels(c: LlamaStyleConfig, phase: Phase): Panel[] {
       n: 1,
       title: 'Prompt',
       what: 'Your text arrives at the API server as a plain string. Nothing numeric has happened yet.',
-      example: '"Why is the sky blue?"',
+      example: JSON.stringify(prompt),
       inputs: [],
       outputs: [{ name: 'text', shape: ['chars'], concept: 'tokens' }],
       weights: [],
@@ -49,7 +51,7 @@ export function buildPanels(c: LlamaStyleConfig, phase: Phase): Panel[] {
       n: 2,
       title: 'Chat template',
       what: 'The server wraps your message in the special tokens the model was trained with, marking who is speaking.',
-      example: '<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nWhy is the sky blue?<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n',
+      example: `<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n${prompt}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n`,
       inputs: [{ name: 'text', shape: ['chars'], concept: 'tokens' }],
       outputs: [{ name: 'templated text', shape: ['chars'], concept: 'tokens' }],
       weights: [],
@@ -61,8 +63,9 @@ export function buildPanels(c: LlamaStyleConfig, phase: Phase): Panel[] {
       id: 'tokenize',
       n: 3,
       title: 'Tokenizer',
-      what: 'BPE splits the text into known pieces and maps each to an integer ID. A lookup table and merge rules, not a neural network.',
-      example: '"Why is the sky blue?" -> [10445, 374, 279, 13180, 6437, 30] (GPT-4 cl100k IDs, for illustration)',
+      what: 'BPE splits the text into known pieces and maps each to an integer ID: a lookup table and merge rules, not a neural network. Shown with GPT-4\u2019s cl100k tokenizer; Llama 3 has its own 128k vocabulary, so its IDs differ.',
+      example: tokens ? undefined : 'Loading tokenizer...',
+      tokens,
       inputs: [{ name: 'templated text', shape: ['chars'], concept: 'tokens' }],
       outputs: [{ name: 'token_ids', shape: [T], concept: 'tokens' }],
       weights: [],

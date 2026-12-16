@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import rehypeShiki from '@shikijs/rehype'
+import rehypeSlug from 'rehype-slug'
 import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
@@ -19,7 +20,7 @@ export default defineConfig({
       ...mdx({
         providerImportSource: '@mdx-js/react',
         remarkPlugins: [remarkGfm, remarkMath],
-        rehypePlugins: [rehypeKatex, [rehypeShiki, { theme: 'github-dark-dimmed' }]],
+        rehypePlugins: [rehypeSlug, rehypeKatex, [rehypeShiki, { theme: 'github-dark-dimmed' }]],
       }),
     },
     react({ include: /\.(mdx|tsx|ts)$/ }),

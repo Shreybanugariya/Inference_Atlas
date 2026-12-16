@@ -1,16 +1,25 @@
-import { useState } from 'react'
-import { getModel } from '@/data/models'
+import { useDeferredValue, useState } from 'react'
+import { MODELS, getModel } from '@/data/models'
+import { SelectKnob } from '@/components/lesson/Knob'
+import { updateWorkbench, useWorkbench } from '@/lib/workbench'
+import { useTokens } from '@/lib/tokenizer'
 import { Callout } from '@/components/lesson/Callout'
 import { StepPlayer } from '@/components/lesson/StepPlayer'
 import { JourneyPanel } from '@/components/viz/journey/JourneyPanel'
 import { PHASE_STATIONS, buildPanels, type Phase } from '@/components/viz/journey/journeyData'
 import { CONCEPT } from '@/lib/colors'
+import { totalParams } from '@/engines/memory-math'
 
-const model = getModel('llama-3.1-8b')
+const DEFAULT_PROMPT = 'Why is the sky blue?'
 
 export function Journey() {
   const [phase, setPhase] = useState<Phase>('prefill')
-  const panels = buildPanels(model, phase)
+  const [prompt, setPrompt] = useState(DEFAULT_PROMPT)
+  const deferredPrompt = useDeferredValue(prompt.slice(0, 2000))
+  const { tokens } = useTokens(deferredPrompt || ' ')
+  const { modelId } = useWorkbench()
+  const model = getModel(modelId)
+  const panels = buildPanels(model, phase, deferredPrompt, tokens ?? undefined)
   const running = PHASE_STATIONS[phase]
   const walkSteps = panels.map((p) => ({ caption: `${p.n}. ${p.title}: ${p.what}`, panel: p }))
 
@@ -20,8 +29,28 @@ export function Journey() {
       <h1 className="mt-1 text-3xl font-semibold tracking-tight text-slate-50 sm:text-4xl">From your prompt to my output</h1>
       <p className="mt-3 max-w-3xl text-slate-300">
         Nine steps, drawn like an IKEA manual: each panel lists the parts it uses (which weight matrices), what goes in, what comes out, and where it runs. Shapes are real
-        for {model.name}. Every panel links to the lesson that takes it apart.
+        for the model you pick. Type your own prompt and watch it change panels 1 to 3.
       </p>
+
+      <div className="mt-6 grid gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 md:grid-cols-[1fr_16rem]">
+        <div>
+          <label htmlFor="journey-prompt" className="text-sm text-slate-400">
+            Your prompt
+          </label>
+          <textarea
+            id="journey-prompt"
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            rows={2}
+            maxLength={2000}
+            className="mt-1 w-full rounded-md border border-slate-700 bg-slate-900 p-2.5 text-base text-slate-100"
+          />
+          <p className="mt-1 text-xs text-slate-500">
+            {tokens ? `${tokens.length} tokens, ${prompt.length} characters` : 'Loading tokenizer...'}. Try a sentence in Hindi or Gujarati, or some code: the token count jumps.
+          </p>
+        </div>
+        <SelectKnob label="Model (carries across lessons)" value={modelId} onChange={(v) => updateWorkbench({ modelId: v })} options={MODELS.map((m) => ({ value: m.id, label: m.name }))} />
+      </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <div className="inline-flex rounded-lg border border-slate-700 p-1" role="radiogroup" aria-label="Phase">
@@ -49,7 +78,12 @@ export function Journey() {
 
       <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {panels.map((p) => (
-          <JourneyPanel key={p.id} panel={p} active={running.includes(p.id)} />
+          <JourneyPanel
+            key={p.id}
+            panel={p}
+            active={running.includes(p.id)}
+            phaseNote={running.includes(p.id) ? undefined : phase === 'prefill' ? 'Next: decode phase' : 'Prefill only'}
+          />
         ))}
       </div>
 
@@ -78,7 +112,7 @@ export function Journey() {
       <div className="max-w-3xl">
         <Callout type="intuition" title="Where is the neural network?">
           Steps 4, 5, and 6 use learned weights: the embedding matrix, the {model.numLayers} transformer blocks, and the LM head. Step 5 is what people mean by "the neural network",
-          and it holds almost all of the {((8030261248 - 2 * 525336576) / 1e9).toFixed(2)}B non-embedding parameters. The tokenizer, the chat template, sampling, and detokenizing
+          and it holds most of the parameters ({((totalParams(model) - (model.tiedEmbeddings ? 1 : 2) * model.vocabSize * model.hiddenSize) / 1e9).toFixed(2)}B of {(totalParams(model) / 1e9).toFixed(2)}B for {model.name}). The tokenizer, the chat template, sampling, and detokenizing
           are ordinary code with no learned weights.
         </Callout>
       </div>

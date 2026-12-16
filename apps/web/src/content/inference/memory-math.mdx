@@ -1,9 +1,10 @@
 import { ParamWalkthrough } from '@/components/viz/memory-math/ParamWalkthrough'
 import { MemoryPlanner } from '@/components/viz/memory-math/MemoryPlanner'
+import { quiz } from './memory-math.quiz'
 
 ## Why it matters
 
-Before you can reason about latency, cost, or which GPU to rent, you need to know what has to sit in GPU memory. For Llama 3.1 8B in BF16 the weights alone are **16.06 GB**. A single request using its full 128k-token context adds another **16 GiB** of KV cache on top. Quantizing the weights to INT4 cuts the first number by 4x and does nothing to the second.
+Before you can reason about latency, cost, or which GPU to rent, you need to know what has to sit in GPU memory (<Term id="hbm">HBM</Term>). For Llama 3.1 8B in BF16 the weights alone are **16.06 GB**. A single request using its full 128k-token context adds another **16 GiB** of <Term id="kv-cache">KV cache</Term> on top. Quantizing the weights to INT4 cuts the first number by 4x and does nothing to the second.
 
 Every serving decision you will make later (batch size, max context, how many GPUs, which quantization) is this arithmetic plus a latency target.
 
@@ -15,7 +16,7 @@ Every model on the Hugging Face Hub ships a `config.json`. For a Llama-style mod
 
 | Field | Symbol | Llama 3.1 8B |
 |---|---|---|
-| `hidden_size` | $d$ | 4096 |
+| `hidden_size` | $d$ (<Term id="d-model">d_model</Term>) | 4096 |
 | `intermediate_size` | $d_{ff}$ | 14336 |
 | `num_hidden_layers` | $L$ | 32 |
 | `num_attention_heads` | $n_h$ | 32 |
@@ -25,14 +26,23 @@ Every model on the Hugging Face Hub ships a `config.json`. For a Llama-style mod
 Head size is $h = d / n_h = 128$. Each part of the model is just a few matrices:
 
 - **Embedding matrix**: $V \times d$. One row per token ID.
-- **Attention, per layer**: $W_q$ is $d \times n_h h$, $W_k$ and $W_v$ are $d \times n_{kv} h$ each, $W_o$ is $n_h h \times d$. Because $n_{kv} < n_h$ (grouped-query attention), $W_k$ and $W_v$ are 4x narrower than $W_q$.
-- **MLP, per layer**: SwiGLU has three matrices, gate and up ($d \times d_{ff}$) and down ($d_{ff} \times d$).
+- **Attention, per layer**: $W_q$ is $d \times n_h h$, $W_k$ and $W_v$ are $d \times n_{kv} h$ each, $W_o$ is $n_h h \times d$. Because $n_{kv} < n_h$ (<Term id="gqa">grouped-query attention</Term>), $W_k$ and $W_v$ are 4x narrower than $W_q$.
+- **MLP, per layer**: <Term id="swiglu">SwiGLU</Term> has three matrices, gate and up ($d \times d_{ff}$) and down ($d_{ff} \times d$).
 - **Norms**: two vectors of length $d$ per layer plus one at the end. Tiny, but real learned weights.
 - **LM head**: $d \times V$, unless the model ties it to the embedding matrix (Llama 3.1 8B does not).
 
 $$
 P = Vd + L\left(2d \cdot n_h h + 2d \cdot n_{kv} h + 3 d \, d_{ff} + 2d\right) + d + Vd
 $$
+
+Before you step through it, commit to a number:
+
+<Predict
+  question="How many GB do Llama 3.1 8B's weights take in BF16 (2 bytes per parameter)?"
+  answer={16.06}
+  unit="GB"
+  explain="8,030,261,248 parameters x 2 bytes = 16.06 GB. Rule of thumb: 2 GB per billion parameters in BF16."
+/>
 
 Step through it for a real model:
 
@@ -49,8 +59,8 @@ Weight memory is parameters times bytes per parameter:
 | Format | Bytes per parameter | Llama 3.1 8B weights |
 |---|---|---|
 | FP32 | 4 | 32.12 GB |
-| BF16 / FP16 | 2 | 16.06 GB |
-| FP8 / INT8 | 1 | 8.03 GB |
+| <Term id="bf16">BF16</Term> / FP16 | 2 | 16.06 GB |
+| <Term id="fp8">FP8</Term> / INT8 | 1 | 8.03 GB |
 | INT4 | 0.5 | 4.02 GB |
 
 <Callout type="simplified">
@@ -64,6 +74,13 @@ During generation, every layer keeps the **key** and **value** vectors of every 
 $$
 \text{KV bytes per token} = 2 \times L \times n_{kv} \times h \times \text{bytes}
 $$
+
+<Predict
+  question="Llama 3.1 8B, BF16 KV cache, one request with 8,192 tokens of context. How many GB of KV cache?"
+  answer={1.07}
+  unit="GB"
+  explain="2 x 32 layers x 8 KV heads x 128 x 2 bytes = 131,072 bytes per token. Times 8,192 tokens = 1.07 GB. Small for one request, large for a batch of 64."
+/>
 
 The 2 is for K and V. For Llama 3.1 8B in BF16: $2 \times 32 \times 8 \times 128 \times 2 = 131{,}072$ bytes, or **128 KiB per token**. Multiply by tokens per sequence and by the number of sequences being served at once:
 
@@ -83,11 +100,19 @@ Weights and KV cache are the two big items. The rest is smaller but not zero: th
 
 ## Interactive: plan the memory for a deployment
 
-Pick a model, precisions, context length, and number of concurrent sequences. Watch which bar moves.
+<Predict
+  question="Now quantize the weights from BF16 to INT4. By what factor does a 128k-token request's KV cache shrink? (Enter 1 if it does not change.)"
+  answer={1}
+  unit="x smaller"
+  tolerancePct={5}
+  explain="It does not shrink at all. The KV cache precision is a separate setting. Quantizing weights frees about 12 GB once on this model; the KV cache keeps growing with every token and every user."
+/>
+
+Pick a model, precisions, context length, and number of concurrent sequences. Watch which bar moves. Whatever you choose here is saved as your setup and carries into later lessons.
 
 <MemoryPlanner />
 
-Things to try:
+Things to try (each one is a way to break the deployment):
 
 1. Llama 3.1 8B, BF16, 24 GB of memory. Raise the context to 131,072. Now switch weights to INT4. The weights shrink, the KV cache does not move.
 2. Llama 3.1 70B on 80 GB. BF16 does not fit at all. FP8 fits, but look at how few KV tokens remain.
@@ -168,40 +193,17 @@ The interviewer is checking that you size the KV cache, not just the weights.
 
 ## Check yourself
 
-<Quiz
-  questions={[
-    {
-      id: 'kv-vs-weight-precision',
-      q: 'You quantize Llama 3.1 8B weights from BF16 to INT4 and keep the KV cache in BF16. What happens to the KV cache size for a 32k-token request?',
-      options: ['It shrinks 4x', 'It shrinks 2x', 'It stays the same', 'It grows because of dequantization buffers'],
-      answer: 2,
-      explain: 'KV bytes per token depend on layers, KV heads, head size, and the KV cache precision. Weight precision is not in the formula.',
-    },
-    {
-      id: 'gqa-ratio',
-      q: 'Llama 3.1 8B has 32 query heads and 8 KV heads. Compared with the same model using full multi-head attention (32 KV heads), its KV cache is:',
-      options: ['The same size', '4x smaller', '8x smaller', '32x smaller'],
-      answer: 1,
-      explain: 'KV size scales with num_key_value_heads: 8 instead of 32 is 4x smaller. This is the point of grouped-query attention.',
-    },
-    {
-      id: 'where-params-live',
-      q: 'Where do most of Llama 3.1 8B\'s parameters live?',
-      options: ['Attention projections', 'MLP layers', 'Embedding and LM head', 'Norm layers'],
-      answer: 1,
-      explain: 'The MLPs hold about 5.64B of 8.03B parameters (about 70%). Each layer has three 4096 x 14336 matrices.',
-    },
-    {
-      id: 'context-times-batch',
-      q: 'You double the context length and halve the number of concurrent sequences. The KV cache:',
-      options: ['Doubles', 'Halves', 'Stays the same', 'Depends on the model'],
-      answer: 2,
-      explain: 'KV cache is proportional to context length times batch. The product is unchanged.',
-    },
+<Quiz questions={quiz} />
+
+<ExplainBack
+  prompt="In your own words: why does a long prompt use more GPU memory even when the weights are quantized to INT4?"
+  keyPoints={[
+    { label: 'The KV cache stores keys and values for every past token', match: [['kv', 'key', 'value'], ['cache', 'store', 'saved', 'kept', 'keep']] },
+    { label: 'It grows with context length and with the number of concurrent requests', match: [['token', 'context', 'length', 'long'], ['grow', 'increase', 'linear', 'scale', 'more', 'batch', 'request', 'user']] },
+    { label: 'Weight quantization does not change the KV cache precision', match: [['quantiz', 'int4', 'weight'], ['not', "doesn't", 'separate', 'independent', 'unchanged', 'same']] },
+    { label: 'Its size depends on layers, KV heads, head size, and bytes per value', match: [['layer'], ['head']] },
   ]}
 />
-
-<ExplainBack prompt="In your own words: why does a long prompt use more GPU memory even when the weights are quantized to INT4?" />
 
 ## Go deeper
 

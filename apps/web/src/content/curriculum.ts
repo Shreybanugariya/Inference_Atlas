@@ -73,6 +73,19 @@ export const TRACKS: Track[] = [
     tagline: 'From a prompt to a streamed token, and how to make it fast and cheap at scale.',
     parts: [
       {
+        id: 'S',
+        title: 'Start here: neural network foundations',
+        modules: [
+          p('nn-basics', 'What a neural network actually is', 'A neuron, weights, a layer as one matrix multiply, activation functions, and backprop at a glance. Where the neural network sits inside an LLM.', 30, {
+            journey: ['embed', 'blocks', 'lmhead'],
+            covers: 'Where neural networks come into play',
+          }),
+          p('training-vs-inference', 'Training vs inference', 'Forward pass only vs forward plus backward. Gradients, optimizer state, and stored activations: why mixed-precision training with Adam needs about 16 bytes per parameter vs 2 for BF16 inference.', 25, {
+            prereqs: ['inference/nn-basics', 'inference/memory-math'],
+          }),
+        ],
+      },
+      {
         id: 'A',
         title: 'A. The big picture',
         modules: [
@@ -166,6 +179,9 @@ export const TRACKS: Track[] = [
             prereqs: ['inference/kv-cache'],
           }),
           p('prefix-caching', 'Prefix caching and RadixAttention', 'Reusing the KV cache of shared system prompts and multi-turn chats. Cache hit rate as a cost lever.', 25),
+          p('kv-eviction', 'KV cache eviction: StreamingLLM, H2O, attention sinks', 'Dropping or keeping tokens once the cache is full. Why the first tokens act as attention sinks, and how this differs from a sliding window.', 25, {
+            prereqs: ['inference/kv-cache'],
+          }),
           p('kv-offload-quant', 'KV cache quantization and offloading', 'FP8 KV cache, offloading to CPU memory or SSD, and the bandwidth cost of bringing it back.', 25, {
             hardware: ['hbm', 'pcie', 'host'],
           }),
@@ -226,6 +242,12 @@ export const TRACKS: Track[] = [
           p('multi-lora-serving', 'Serving many LoRA adapters', 'One base model, hundreds of adapters, batched together.', 20),
           p('moe-inference', 'Serving Mixture-of-Experts models', 'Expert parallelism, all-to-all traffic, load imbalance.', 30),
           p('long-context', 'Long-context inference', 'Sliding window, context parallelism, ring attention, and the memory math at 1M tokens.', 30),
+          p('kv-aware-routing', 'Routing across replicas', 'KV-cache-aware load balancing (llm-d, NVIDIA Dynamo), prefix-affinity routing, autoscaling signals, and cold starts.', 30, {
+            prereqs: ['inference/prefix-caching'],
+          }),
+          p('model-loading', 'Model formats and fast loading', 'safetensors vs pickle, memory-mapping, sharded checkpoints, and what it takes to load a model from the Hub in seconds instead of minutes.', 25, {
+            hardware: ['storage', 'host', 'pcie', 'hbm'],
+          }),
           p('serving-engines', 'Serving engines compared', 'vLLM, SGLang, TensorRT-LLM, llama.cpp, Ollama: what each optimizes and when to pick it.', 25),
           p('local-inference', 'Local inference: GGUF, llama.cpp, MLX', 'Running models on laptops and Apple Silicon, quantized formats, and their limits.', 25, {
             prereqs: ['hardware/apple-silicon'],
@@ -233,8 +255,22 @@ export const TRACKS: Track[] = [
         ],
       },
       {
+        id: 'L',
+        title: 'J. Workloads',
+        modules: [
+          p('reasoning-models', 'Serving reasoning models', 'Thinking tokens, why outputs of thousands of tokens make decode dominate cost and latency, and budgets for reasoning effort.', 25, {
+            journey: ['loop'],
+          }),
+          p('multimodal-inference', 'Multimodal inference', 'A vision encoder turns an image into hundreds of tokens. What that does to prefill time, the KV cache, and cost.', 25, {
+            journey: ['tokenize', 'embed'],
+          }),
+          p('offline-batch-inference', 'Offline and batch inference', 'Batch APIs and throughput-only jobs: no latency target, huge batches, and very different hardware math.', 20),
+          p('rag-serving', 'RAG in the inference path', 'Embedding models, vector search, and rerankers before the LLM call: their latency budget and how to serve them.', 25),
+        ],
+      },
+      {
         id: 'J',
-        title: 'J. Scaling across GPUs',
+        title: 'K. Scaling across GPUs',
         modules: [
           p('why-multi-gpu', 'When one GPU is not enough', 'Weights plus KV cache vs HBM size, and the options when it does not fit.', 20, {
             covers: 'Item 5',
@@ -250,7 +286,7 @@ export const TRACKS: Track[] = [
       },
       {
         id: 'K',
-        title: 'K. Running it in production',
+        title: 'L. Running it in production',
         modules: [
           p('benchmarking', 'Benchmarking an inference server', 'Load shapes, warmup, measuring TTFT and TPOT correctly, common mistakes.', 25),
           p('slos-capacity', 'SLOs, goodput, and capacity planning', 'How many GPUs for N users at a latency target. Autoscaling on queue depth vs KV usage.', 30),
@@ -321,6 +357,15 @@ export const TRACKS: Track[] = [
           p('what-is-h100', 'What an H100 or B200 actually is', 'The chip vs SXM and PCIe cards vs HGX boards vs DGX systems.', 15, {
             covers: 'Item 6.2',
           }),
+        ],
+      },
+      {
+        id: 'D',
+        title: 'D. Beyond NVIDIA',
+        modules: [
+          p('amd-instinct', 'AMD Instinct (MI300X, MI355X)', 'Chiplets, large HBM capacity, ROCm, and how AMD accelerators compare for inference.', 25),
+          p('google-tpu', 'Google TPUs', 'Systolic arrays, pods and the inter-chip interconnect, and why TPUs suit large-batch serving.', 25),
+          p('groq-cerebras', 'Groq and Cerebras', 'SRAM-heavy and wafer-scale designs that trade capacity for very fast decode.', 20),
         ],
       },
     ],

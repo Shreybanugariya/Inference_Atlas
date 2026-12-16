@@ -1,26 +1,31 @@
-import { useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { MODELS, getModel } from '@/data/models'
 import { BYTES_PER_PARAM, DTYPE_LABEL, formatBytes, planMemory, totalParams, type Dtype } from '@/engines/memory-math'
 import { CONCEPT } from '@/lib/colors'
 import { Calculator } from '@/components/lesson/Calculator'
 import { RangeKnob, SelectKnob, pow2Scale } from '@/components/lesson/Knob'
+import { resetWorkbench, updateWorkbench, useWorkbench } from '@/lib/workbench'
 
 const DTYPES: Dtype[] = ['fp32', 'bf16', 'fp8', 'int4']
 const dtypeOptions = DTYPES.map((d) => ({ value: d, label: `${DTYPE_LABEL[d]} (${BYTES_PER_PARAM[d]} B)` }))
 const kvOptions = dtypeOptions.filter((o) => o.value === 'bf16' || o.value === 'fp8')
 
 export function MemoryPlanner() {
-  const [modelId, setModelId] = useState('llama-3.1-8b')
-  const [weightDtype, setWeightDtype] = useState<Dtype>('bf16')
-  const [kvDtype, setKvDtype] = useState<Dtype>('bf16')
-  const [contextTokens, setContext] = useState(8192)
-  const [batch, setBatch] = useState(1)
-  const [gpuMemoryGB, setGpu] = useState(80)
-  const [overheadGB, setOverhead] = useState(2)
+  // Shared "your setup": what you pick here is still selected in the next lesson.
+  const wb = useWorkbench()
+  const { modelId, weightDtype, kvDtype, batch, gpuMemoryGB, overheadGB } = wb
+  const setModelId = (v: string) => updateWorkbench({ modelId: v })
+  const setWeightDtype = (v: Dtype) => updateWorkbench({ weightDtype: v })
+  const setKvDtype = (v: Dtype) => updateWorkbench({ kvDtype: v })
+  const setContext = (v: number) => updateWorkbench({ contextTokens: v })
+  const setBatch = (v: number) => updateWorkbench({ batch: v })
+  const setGpu = (v: number) => updateWorkbench({ gpuMemoryGB: v })
+  const setOverhead = (v: number) => updateWorkbench({ overheadGB: v })
   const reduced = useReducedMotion()
 
   const model = getModel(modelId)
+  // Clamp a context carried over from a model with a longer window.
+  const contextTokens = Math.min(wb.contextTokens, model.maxContext)
   const plan = planMemory({ model, weightDtype, kvDtype, contextTokens, batch, gpuMemoryGB, overheadGB })
   const scaleMax = Math.max(gpuMemoryGB, plan.usedGB)
   const pct = (gb: number) => `${(gb / scaleMax) * 100}%`
@@ -33,6 +38,12 @@ export function MemoryPlanner() {
 
   return (
     <div className="not-prose my-6 rounded-xl border border-slate-800 bg-slate-950/70 p-3 sm:p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <span>Your setup is saved and carries into later lessons.</span>
+        <button type="button" onClick={resetWorkbench} className="underline-offset-2 hover:text-slate-300 hover:underline">
+          Reset to defaults
+        </button>
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <SelectKnob label="Model" value={modelId} onChange={setModelId} options={MODELS.map((m) => ({ value: m.id, label: m.name }))} />
         <SelectKnob label="Weight precision" value={weightDtype} onChange={setWeightDtype} options={dtypeOptions} />

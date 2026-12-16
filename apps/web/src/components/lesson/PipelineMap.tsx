@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react'
 import { Link } from 'react-router'
 import type { HardwareStation, JourneyStation } from '@/content/curriculum'
 
@@ -46,7 +45,7 @@ export function PipelineMap({ journey = [], hardware = [] }: { journey?: Journey
                 <span className="font-mono">{s.n}</span>
                 {s.label}
               </Link>
-              {i < JOURNEY_STATIONS.length - 1 && <span className="text-slate-700" aria-hidden>&rsaquo;</span>}
+              {i < JOURNEY_STATIONS.length - 1 && <span className="hidden text-slate-700 sm:inline" aria-hidden>&rsaquo;</span>}
             </li>
           )
         })}
@@ -65,7 +64,7 @@ export function PipelineMap({ journey = [], hardware = [] }: { journey?: Journey
                 >
                   {s.label}
                 </span>
-                {i < HARDWARE_STATIONS.length - 1 && <span className="text-slate-700" aria-hidden>&rsaquo;</span>}
+                {i < HARDWARE_STATIONS.length - 1 && <span className="hidden text-slate-700 sm:inline" aria-hidden>&rsaquo;</span>}
               </li>
             )
           })}
@@ -76,17 +75,10 @@ export function PipelineMap({ journey = [], hardware = [] }: { journey?: Journey
 }
 
 function Row({ title, children }: { title: string; children: React.ReactNode }) {
-  const ref = useRef<HTMLOListElement>(null)
-  useEffect(() => {
-    // On narrow screens, scroll the first highlighted station into view.
-    const ol = ref.current
-    const first = ol?.querySelector<HTMLElement>('[data-on="true"]')
-    if (ol && first) ol.scrollLeft = Math.max(0, first.offsetLeft - ol.offsetLeft - 24)
-  }, [])
   return (
-    <div className="flex items-center gap-2">
-      <span className="w-16 shrink-0 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">{title}</span>
-      <ol ref={ref} className="flex items-center gap-1 overflow-x-auto pb-1">{children}</ol>
+    <div className="flex items-start gap-2">
+      <span className="w-16 shrink-0 pt-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">{title}</span>
+      <ol className="flex flex-wrap items-center gap-1">{children}</ol>
     </div>
   )
 }

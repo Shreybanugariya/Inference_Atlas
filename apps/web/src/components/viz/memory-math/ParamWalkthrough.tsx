@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
+import { updateWorkbench, useWorkbench } from '@/lib/workbench'
 import { motion } from 'motion/react'
 import { MODELS, getModel } from '@/data/models'
 import { formatCount, paramBreakdown, paramSteps, totalParams } from '@/engines/memory-math'
@@ -8,7 +9,8 @@ import { ShapeTag } from '@/components/lesson/ShapeTag'
 import { StepPlayer } from '@/components/lesson/StepPlayer'
 
 export function ParamWalkthrough() {
-  const [modelId, setModelId] = useState('llama-3.1-8b')
+  const { modelId } = useWorkbench()
+  const setModelId = (v: string) => updateWorkbench({ modelId: v })
   const model = getModel(modelId)
   const parts = useMemo(() => paramBreakdown(model), [model])
   const steps = useMemo(() => paramSteps(model), [model])

@@ -35,15 +35,23 @@ decision log, and the session log. Work on the item marked `next`; if none, the 
 ```
 apps/web/
   src/
-    pages/                     Home (Today), Journey, Track, Lesson, NotFound
+    pages/                     Home (Today), Journey, Review, Glossary, Track, Lesson, NotFound
     content/curriculum.ts      registry: tracks, parts, modules, status, prerequisites
     content/lessons.ts         auto-loads content/<track>/<slug>.mdx
     content/<track>/<slug>.mdx lesson text
+    content/<track>/<slug>.quiz.ts  the lesson's quiz (also feeds spaced repetition)
+    content/glossary.ts        terms for <Term> hover cards, /glossary, and search
+    content/curriculum.test.ts integrity checks (prereqs, glossary links, lesson files)
     components/lesson/         shared lesson parts (template below)
     components/viz/<slug>/     one folder per module's visualizations (rendering only)
     engines/<slug>/            pure TS math and step arrays, with index.test.ts
     lib/colors.ts              concept -> color mapping
     lib/progress/              progress store, repository interface, streaks
+    lib/review.ts              Leitner spaced repetition over stored quiz answers
+    lib/workbench.ts           "your setup" (model, precision, GPU memory...) shared by every lesson
+    lib/theme.ts               light / dark / system theme
+    lib/tokenizer.ts           lazy GPT-4 cl100k tokenizer (gpt-tokenizer)
+    theme-light.css            generated light palette (scripts/gen-light-theme.py)
     data/models.ts             model configs from Hugging Face config.json
     data/hardware.ts           hardware specs
   e2e/                         Playwright tests
@@ -80,12 +88,23 @@ and the Mark complete button. The MDX file supplies these sections, in this orde
    be run on a GPU.
 5. **Numbers to remember**: `NumbersTable` with units and sources.
 6. **Interview angle**: a `Callout type="interview"` with one question to answer out loud.
-7. **Check yourself**: `Quiz`, 3-5 questions with explanations (answers are stored).
-8. **Explain it back**: `ExplainBack` with one prompt.
+7. **Check yourself**: `Quiz`, 3-5 questions with explanations. Put the questions in
+   `<slug>.quiz.ts` and import them (`<Quiz questions={quiz} />`); question ids must stay
+   stable, because review history is keyed by them.
+8. **Explain it back**: `ExplainBack` with one prompt and `keyPoints` (3-4 points, each a
+   list of keyword groups) for the self-check.
 9. **Go deeper**: `Sources`, each with a one-line reason.
 
 Available in MDX without imports: `Callout`, `ShapeTag`, `NumbersTable`, `Quiz`,
-`ExplainBack`, `Sources`. Import module-specific vizzes at the top of the MDX file.
+`ExplainBack`, `Sources`, `Term` (glossary hover card), `Predict` (guess, then reveal).
+Import module-specific vizzes at the top of the MDX file.
+
+Interactivity rules for every lesson:
+- Put at least two `Predict` blocks before the numbers they ask about.
+- Wrap the first use of each glossary term in `<Term id="...">`; add missing terms to
+  `content/glossary.ts` (short, accurate, with the lesson `href`).
+- Vizzes that take a model, precision, GPU memory, context, or batch read and write
+  `useWorkbench()` instead of local state, so choices carry between lessons.
 
 ## Visualization rules
 
@@ -100,6 +119,11 @@ Available in MDX without imports: `Callout`, `ShapeTag`, `NumbersTable`, `Quiz`,
   blue, activations amber, KV cache emerald, compute rose, memory traffic violet, tokens
   cyan. The same concept looks the same on every page.
 - Wrap self-styled components in `not-prose` so lesson typography does not leak into them.
+- Theming: write dark-first Tailwind classes (`bg-slate-900`, `text-slate-100`). The light
+  theme inverts each color scale underneath via CSS variables, so do not add `dark:`
+  variants, and do not hardcode hex colors in classes (use `bg-page`, `bg-side`, or the
+  scales). Concept colors from `lib/colors.ts` are mid-tones that read on both themes.
+  Check every new viz in both themes.
 
 ## Accuracy
 

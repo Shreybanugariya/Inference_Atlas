@@ -20,8 +20,9 @@ export function Quiz({ questions }: { questions: QuizQuestion[] }) {
   )
 }
 
-function QuestionCard({ q, n }: { q: QuizQuestion; n: number }) {
-  const { moduleId } = useLesson()
+export function QuestionCard({ q, n, moduleId: explicitModule, onAnswered }: { q: QuizQuestion; n: number; moduleId?: string; onAnswered?: (correct: boolean) => void }) {
+  const lesson = useLesson()
+  const moduleId = explicitModule ?? lesson.moduleId
   const [picked, setPicked] = useState<number | null>(null)
   const answered = picked !== null
   return (
@@ -43,6 +44,7 @@ function QuestionCard({ q, n }: { q: QuizQuestion; n: number }) {
               onClick={() => {
                 setPicked(i)
                 progress.recordQuiz(moduleId, q.id, i === q.answer)
+                onAnswered?.(i === q.answer)
               }}
               className={`rounded-md border px-3 py-2 text-left text-sm transition-colors ${
                 state === 'right'

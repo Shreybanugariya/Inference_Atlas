@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'katex/dist/katex.min.css';
+@import './theme-light.css';
 
 /* Concept colors: keep in sync with src/lib/colors.ts */
 @theme {
@@ -9,17 +10,24 @@
   --color-compute: #fb7185;
   --color-traffic: #a78bfa;
   --color-tokens: #22d3ee;
+  --color-page: #070a13;
+  --color-side: #090d18;
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 }
 
 html {
   color-scheme: dark;
-  background: #070a13;
+  background: var(--color-page);
 }
 
 body {
-  @apply bg-[#070a13] font-sans text-slate-300 antialiased;
+  @apply bg-page font-sans text-slate-300 antialiased;
+}
+
+/* Code blocks stay dark in both themes (Shiki theme is dark). */
+.lesson pre {
+  color-scheme: dark;
 }
 
 /* Lesson typography (no plugin, so every rule is visible here) */

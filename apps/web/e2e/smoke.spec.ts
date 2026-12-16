@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-const ROUTES = ['/', '/journey', '/inference', '/inference/memory-math', '/inference/kv-cache', '/hardware', '/ddia', '/does-not-exist']
+const ROUTES = ['/', '/journey', '/review', '/glossary', '/inference', '/inference/memory-math', '/inference/nn-basics', '/inference/kv-cache', '/hardware', '/ddia', '/does-not-exist']
 
 for (const route of ROUTES) {
   test(`renders ${route} without console errors or horizontal overflow`, async ({ page }) => {
@@ -29,4 +29,49 @@ test('marking complete persists across reloads', async ({ page }) => {
   await page.getByRole('button', { name: 'Mark lesson complete' }).click()
   await page.reload()
   await expect(page.getByRole('button', { name: /Completed/ })).toBeVisible()
+})
+
+test('theme toggle switches to light and persists', async ({ page }) => {
+  await page.goto('/')
+  const menu = page.getByRole('button', { name: 'Toggle navigation' })
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole('radio', { name: 'Light theme' }).first().click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
+
+test('search opens with Ctrl+K and finds a glossary term', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('h1').first()).toBeVisible()
+  await expect(async () => {
+    await page.keyboard.press('Control+k')
+    await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible({ timeout: 500 })
+  }).toPass()
+  await page.getByRole('textbox', { name: 'Search lessons and terms' }).fill('ttft')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/glossary#ttft/)
+})
+
+test('journey tokenizes your own prompt', async ({ page }) => {
+  await page.goto('/journey')
+  await expect(page.getByText('6 tokens, 20 characters', { exact: false })).toBeVisible()
+  await page.getByLabel('Your prompt').fill('Hello world')
+  await expect(page.getByText('2 tokens, 11 characters', { exact: false })).toBeVisible()
+})
+
+test('predict then reveal shows how far off the guess was', async ({ page }) => {
+  await page.goto('/inference/memory-math')
+  const box = page.getByText('Predict first').first().locator('..')
+  await box.getByPlaceholder('Your guess').fill('8')
+  await box.getByRole('button', { name: 'Reveal' }).click()
+  await expect(box).toContainText('2.0x too low')
+})
+
+test('quiz answers feed the review queue', async ({ page }) => {
+  await page.goto('/inference/memory-math')
+  await page.getByRole('button', { name: 'It stays the same' }).first().click()
+  // A first correct answer is due in 2 days, so nothing is due yet.
+  await page.goto('/review')
+  await expect(page.getByText('1 cards in rotation')).toBeVisible()
 })

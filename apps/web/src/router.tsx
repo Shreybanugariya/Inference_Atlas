@@ -1,9 +1,11 @@
 import { createBrowserRouter, createHashRouter } from 'react-router'
 import { AppShell } from './components/layout/AppShell'
+import { Glossary } from './pages/Glossary'
 import { Home } from './pages/Home'
 import { Journey } from './pages/Journey'
 import { Lesson } from './pages/Lesson'
 import { NotFound } from './pages/NotFound'
+import { Review } from './pages/Review'
 import { TrackPage } from './pages/Track'
 
 const routes = [
@@ -12,6 +14,8 @@ const routes = [
     children: [
       { path: '/', element: <Home /> },
       { path: '/journey', element: <Journey /> },
+      { path: '/review', element: <Review /> },
+      { path: '/glossary', element: <Glossary /> },
       { path: '/:track', element: <TrackPage /> },
       { path: '/:track/:slug', element: <Lesson /> },
       { path: '*', element: <NotFound /> },

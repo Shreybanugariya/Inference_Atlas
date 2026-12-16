@@ -56,6 +56,34 @@ Llama 3.1 8B and a prefill / decode toggle. Later: a hardware overlay (where eac
 | 0.10 | Deploy: `vercel.json`, `render.yaml`, `Dockerfile` + `deploy/nginx.conf` | done |
 | 0.11 | Unverified badge component for `verified: false` data values | todo (build with the first module that uses `data/hardware.ts`) |
 
+## Phase 0.5: UI and interactivity pass (done)
+
+| Item | Status |
+|------|--------|
+| Light / dark / system theme (palette inversion, no-flash script) | done |
+| Sidebar track switcher, "soon" tags, hide-planned toggle | done |
+| Pipeline strip wraps instead of scrolling | done |
+| Home: hero illustration, today + continue, due-for-review card, stats + 26-week heatmap | done |
+| Spaced repetition (Leitner) and `/review` page | done |
+| Lesson: sticky table of contents, reading progress, section ticks, quiz count | done |
+| Lesson footer: previous/next cards, track progress and time left | done |
+| Glossary (35 terms), `<Term>` hover cards, `/glossary`, Cmd/Ctrl+K and `/` search | done |
+| Logo, favicon, link-preview image (`public/og.png`) | done |
+| Journey: type your own prompt (real cl100k tokens), model picker, links only to ready lessons, Loop panel highlighted | done |
+| `Predict` (guess, then reveal) component; three predictions in memory-math | done |
+| Shared "your setup" (`lib/workbench.ts`) across journey and memory-math | done |
+| Explain-back key-point checklist | done |
+
+## Interactivity backlog (needs engines that do not exist yet)
+
+| Item | Build it with | Notes |
+|------|---------------|-------|
+| GPU picker sandbox: model + GPU + traffic -> memory, TTFT, tokens/s, cost per 1M tokens | after decode, prefill, roofline, cost-per-token | Needs verified GPU specs in `data/hardware.ts` and the prefill/decode engines. Page `/sandbox`. |
+| "Break it" mode: push a setup until OOM, missed SLO, or queue overflow, and show what broke | memory-math (OOM, partly there), latency-metrics, continuous-batching | Shared `BreakIt` wrapper around any engine with failure thresholds. |
+| On-call scenarios per lesson: symptom -> choose a fix -> simulated result | after continuous-batching and scheduling | Needs a small discrete-event serving simulator (`engines/serving-sim`). |
+| Live mini model: tiny GPT-2 in the browser, hover real attention weights and logits | attention, logits-sampling | `@huggingface/transformers`, load on click with a size warning. |
+| Hardware overlay on the journey page | after cpu-vs-gpu and memory-wall | |
+
 ## Build queue
 
 Inference Engineering is the main track and is taught in depth. Hardware lessons are slotted
@@ -64,7 +92,9 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | # | Module | Status |
 |---|--------|--------|
 | 1 | inference/memory-math | done |
-| 2 | inference/tokenization | next |
+| 1a | inference/nn-basics | next |
+| 1b | inference/training-vs-inference | todo |
+| 2 | inference/tokenization | todo |
 | 3 | inference/embeddings | todo |
 | 4 | inference/positions-rope | todo |
 | 5 | inference/attention | todo |
@@ -83,6 +113,7 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | 18 | inference/gqa-mqa-mla | todo |
 | 19 | inference/paged-attention | todo |
 | 20 | inference/prefix-caching | todo |
+| 20a | inference/kv-eviction | todo |
 | 21 | inference/continuous-batching | todo |
 | 22 | inference/scheduling-chunked-prefill | todo |
 | 23 | hardware/pcie-data-path | todo |
@@ -108,12 +139,21 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | 43 | inference/moe-inference | todo |
 | 44 | inference/long-context | todo |
 | 45 | inference/multi-lora-serving | todo |
+| 45a | inference/kv-aware-routing | todo |
+| 45b | inference/model-loading | todo |
 | 46 | inference/serving-engines | todo |
+| 46a | inference/reasoning-models | todo |
+| 46b | inference/multimodal-inference | todo |
+| 46c | inference/offline-batch-inference | todo |
+| 46d | inference/rag-serving | todo |
 | 47 | hardware/apple-silicon | todo |
 | 48 | hardware/grace-hopper | todo |
 | 49 | hardware/unified-memory-compare | todo |
 | 50 | inference/local-inference | todo |
 | 51 | hardware/mig-streams-mps | todo |
+| 51a | hardware/amd-instinct | todo |
+| 51b | hardware/google-tpu | todo |
+| 51c | hardware/groq-cerebras | todo |
 | 52 | inference/benchmarking | todo |
 | 53 | inference/slos-capacity | todo |
 | 54 | inference/cost-per-token | todo |
@@ -123,6 +163,22 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | 58+ | Fine-tuning track, then DDIA track (see below) | todo |
 
 ## Inference module specs
+
+### Start here: neural network foundations
+- **nn-basics** (answers "where do neural networks come into play"). Viz 1: one neuron,
+  inputs x weights + bias -> activation, with sliders. Viz 2: a layer of neurons is one
+  matrix multiply (draw the weight matrix, highlight a row per neuron). Viz 3: stack two
+  layers, show why the activation function matters (without it, two layers collapse into
+  one matrix). Viz 4: backprop at a glance on a 2-2-1 network, one gradient step. Close by
+  mapping each part to the LLM: embedding = lookup into a weight matrix, attention and MLP
+  projections = layers, LM head = final layer. Engine: tiny MLP forward and backward,
+  tested against hand-computed gradients.
+- **training-vs-inference**. Viz: memory bars per parameter: BF16 inference 2 bytes vs
+  mixed-precision Adam training 16 bytes (BF16/FP16 weights 2, gradients 2, FP32 master
+  weights 4, Adam first and second moments 4 + 4), plus stored activations that grow with
+  batch and sequence length. Forward-only vs forward + backward FLOPs (about 2N vs 6N per
+  token). Source: ZeRO paper (arXiv 1910.02054) for the 16-bytes breakdown; verify.
+  Note: the owner's draft said "about 4x"; the standard figure is 8x before activations.
 
 Each spec lists the main visualization, what it must teach, and the engine to build.
 "Owner item N" refers to the owner's original list of questions.
@@ -194,6 +250,10 @@ Each spec lists the main visualization, what it must teach, and the engine to bu
 - **paged-attention**. Viz: contiguous allocation with fragmentation vs fixed-size blocks
   with a block table; requests of random lengths arriving; waste percentage live.
 - **prefix-caching**. Viz: radix tree of shared prompts; cache hits light up; cost saved.
+- **kv-eviction**. Viz: a full cache deciding what to drop. Sliding window (drop oldest)
+  vs StreamingLLM (keep the first few "attention sink" tokens plus a recent window) vs H2O
+  (keep heavy hitters by accumulated attention). Show attention mass piling onto token 0.
+  Sources to verify: StreamingLLM (arXiv 2309.17453), H2O (arXiv 2306.14048).
 - **kv-offload-quant**. FP8 KV; offload tiers HBM -> CPU RAM -> SSD with bandwidth per hop.
 
 ### F. GPU kernels
@@ -223,8 +283,26 @@ Each spec lists the main visualization, what it must teach, and the engine to bu
 - **scheduling-chunked-prefill**. Prefill chunks interleaved with decode; TTFT vs TPOT
   trade-off slider.
 - **disaggregated-serving**. Prefill pool and decode pool; KV transfer over NVLink/RDMA.
+- **kv-aware-routing**. Viz: several replicas with their KV cache contents; a router that
+  is round-robin vs least-loaded vs prefix-aware; cache hit rate and TTFT per policy.
+  Autoscaling on queue depth vs KV utilization; cold start timeline (pull image, load
+  weights, warm up). Mention llm-d and NVIDIA Dynamo; verify their current features.
+- **model-loading**. Viz: load pipeline disk -> page cache -> pinned memory -> PCIe -> HBM;
+  pickle vs safetensors (zero-copy, no code execution), mmap, sharding, parallel download;
+  load time calculator. Verify real timings from sources before quoting any.
 - **multi-lora-serving**, **moe-inference**, **long-context**, **serving-engines**,
   **local-inference**: specs to be expanded when each becomes `next`.
+
+### J. Workloads
+- **reasoning-models**. Calculator: same question with 300 vs 8,000 output tokens; decode
+  time and KV growth dominate; cost split input vs output tokens; effort budgets.
+- **multimodal-inference**. Viz: image -> patches -> vision encoder -> image tokens joining
+  the text sequence; prefill FLOPs and KV for one image vs a page of text. Use a real
+  model's config (verify patch size and tokens per image).
+- **offline-batch-inference**. Same model, latency-free: max batch, throughput per GPU,
+  cost per 1M tokens vs online serving.
+- **rag-serving**. Request timeline: embed query -> vector search -> rerank -> LLM prefill
+  with retrieved chunks; latency budget per stage; context length effect on TTFT.
 
 ### J. Scaling across GPUs (owner item 5)
 - **why-multi-gpu**. Calculator: weights + KV vs HBM; what does not fit and why.
@@ -254,6 +332,9 @@ Each spec lists the main visualization, what it must teach, and the engine to bu
   scale-out.
 - **what-is-h100** (owner item 6.2): chip vs SXM/PCIe card vs HGX board vs DGX system.
 - **mig-streams-mps** (owner item 7): MIG slices vs streams/MPS time sharing timeline.
+- **amd-instinct**, **google-tpu**, **groq-cerebras**: same comparison layout as the
+  unified-memory lessons (design, memory, bandwidth, superpower, software stack). Every
+  spec from vendor sources, checked in the session that builds it.
 
 ## Fine-tuning track (after the inference core)
 
@@ -309,6 +390,12 @@ explain-back journal export; OG images; 3D embedding projector.
 | 2026-12-15 | Inference Engineering is the main track, expanded to 46 modules in 11 parts | Owner wants inference in depth | Claude |
 | 2026-12-15 | Shiki and KaTeX run at build time inside MDX | No runtime highlighting cost | Claude |
 | 2026-12-15 | Units: weights in GB (1e9), KV per token in KiB, callout explains GiB | Matches how model sizes are quoted | Claude |
+| 2026-12-15 | Light theme by inverting Tailwind scales under `:root[data-theme=light]` | One set of dark-first classes; no `dark:` variants to maintain | Claude |
+| 2026-12-15 | Leitner boxes (1, 2, 4, 7, 15, 30 days) for spaced repetition | Simple, deterministic, testable; SM-2 can replace it later | Claude |
+| 2026-12-15 | Quizzes live in `<slug>.quiz.ts` | Review page needs every question outside the MDX | Claude |
+| 2026-12-15 | Shared `workbench` store for setup choices | Numbers flow between lessons | Claude |
+| 2026-12-15 | Journey tokenizer is GPT-4 cl100k, labelled as such | Real IDs in the browser at about 1 MB; Llama 3 tokenizer would need a model download | Claude |
+| 2026-12-15 | Added foundations (nn-basics, training-vs-inference), workloads, routing, model loading, KV eviction, non-NVIDIA hardware | Owner review found gaps | Claude |
 
 ## Session log
 
@@ -322,3 +409,11 @@ explain-back journal export; OG images; 3D embedding projector.
   ready (engine + 10 tests, param walkthrough, memory planner). Model configs verified
   against Hugging Face config.json; all lesson links checked. lint, typecheck, 15 unit
   tests, build, and 20 Playwright tests (desktop + 375px) pass. Next: tokenization.
+- 2026-12-15, Claude: UI and interactivity pass from the owner's review: light theme,
+  track switcher, soon tags, wrapping pipeline strip, new Home (hero, review card, stats,
+  heatmap), Leitner review page, lesson TOC with reading progress, prev/next cards, 35-term
+  glossary with hover cards, Ctrl+K search, logo and OG image, journey with your own prompt
+  and model picker, Predict component, shared setup store, explain-back checklist. Added
+  12 modules (foundations, workloads, routing, model loading, KV eviction, AMD/TPU/Groq).
+  25 unit tests and 36 Playwright tests pass. Deferred to the interactivity backlog: GPU
+  picker sandbox, break-it mode, on-call scenarios, live GPT-2. Next: inference/nn-basics.
