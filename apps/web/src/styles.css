@@ -40,6 +40,9 @@ body {
 .lesson h3:not(.not-prose, .not-prose *) {
   @apply mt-10 mb-3 scroll-mt-20 text-lg font-semibold text-slate-100;
 }
+.lesson h4:not(.not-prose, .not-prose *) {
+  @apply mt-7 mb-2 text-base font-semibold text-slate-100;
+}
 .lesson p:not(.not-prose, .not-prose *) {
   @apply my-4;
 }
@@ -95,3 +98,22 @@ body {
     min-width: 640px;
   }
 }
+
+/* Primer mini-animations (disabled by the reduced-motion rule above) */
+@keyframes pv-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.pv-pulse {
+  animation: pv-pulse 1.6s ease-in-out infinite;
+}
+@keyframes pv-step {
+  0%, 10% { opacity: 0; }
+  20%, 100% { opacity: 1; }
+}
+.pv-step {
+  animation: pv-step 4s linear infinite;
+}
+.pv-step-1 { animation-delay: 0.6s; }
+.pv-step-2 { animation-delay: 1.2s; }
+.pv-step-3 { animation-delay: 1.8s; }

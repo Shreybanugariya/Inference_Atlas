@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { useDeferredValue, useState } from 'react'
 import { MODELS, getModel } from '@/data/models'
 import { SelectKnob } from '@/components/lesson/Knob'
@@ -37,6 +38,13 @@ export function Journey() {
         then animates prefill and decode on a GPU. The nine-panel view is the same journey as an
         IKEA-style reference sheet. Shapes are real for the model you pick, and both views use your
         prompt.
+      </p>
+      <p className="mt-2 text-sm text-slate-400">
+        New to terms like KV cache or prefill?{' '}
+        <Link to="/inference/primer" className="text-sky-300 hover:underline">
+          Read the 12-idea primer first
+        </Link>
+        .
       </p>
 
       <div className="mt-6 grid gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 md:grid-cols-[1fr_16rem]">

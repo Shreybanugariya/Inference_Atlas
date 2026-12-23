@@ -42,3 +42,10 @@ describe('part ids', () => {
       }
   })
 })
+
+describe('core path', () => {
+  it('every core path entry is a registered module', async () => {
+    const { CORE_PATH, ALL_MODULES } = await import('./curriculum')
+    for (const id of CORE_PATH) expect(ALL_MODULES.some((m) => m.id === id), id).toBe(true)
+  })
+})

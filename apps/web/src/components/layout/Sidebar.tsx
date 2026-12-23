@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CreatorCredit } from '@/components/ui/CreatorCredit'
 import { Link, NavLink, useParams } from 'react-router'
 import { TRACKS, type TrackId } from '@/content/curriculum'
 import { useProgress } from '@/lib/progress/store'
@@ -146,6 +147,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />done</span>
         </span>
       </div>
+      <CreatorCredit />
     </nav>
   )
 }

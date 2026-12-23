@@ -74,8 +74,14 @@ export const TRACKS: Track[] = [
     parts: [
       {
         id: 'S',
-        title: 'Start here: neural network foundations',
+        title: 'Start here: the basics',
         modules: [
+          p('primer', 'Inference in plain words: the core ideas', '28 ideas in plain language, from open weights and the KV cache to batching, parallelism, and goodput, plus how Claude, GPT, and Gemini expose them. One analogy each, a picture and a real number where they help, then all of them on one request path.', 50, {
+            status: 'ready',
+            journey: ['prompt', 'blocks', 'loop'],
+            hardware: ['hbm', 'nvlink'],
+            covers: 'The vocabulary every later lesson uses',
+          }),
           p('nn-basics', 'What a neural network actually is', 'A neuron, weights, a layer as one matrix multiply, activation functions, and backprop at a glance. Where the neural network sits inside an LLM.', 30, {
             status: 'ready',
             journey: ['embed', 'blocks', 'lmhead'],
@@ -97,7 +103,9 @@ export const TRACKS: Track[] = [
             hardware: ['hbm'],
             covers: 'Item 8 (why long prompts eat memory even when weights are quantized), first pass',
           }),
-          p('request-lifecycle', 'The life of an inference request', 'API gateway, tokenizer, scheduler, batcher, GPU, detokenizer, stream. Where time goes for one request.', 25, {
+          p('request-lifecycle', 'The life of a request in a production stack', 'From your browser through the API server, KV-aware router, prefill pool, KV transfer, and decode pool, back to a token stream. Where every technique lives and where the milliseconds go.', 35, {
+            status: 'ready',
+            hardware: ['hbm', 'nvlink', 'network'],
             journey: ['prompt', 'loop'],
             covers: 'Item 1 (how inference works behind the scenes), system view',
           }),
@@ -134,8 +142,14 @@ export const TRACKS: Track[] = [
           p('mlp-moe', 'MLP, SwiGLU, and Mixture of Experts', 'Where most parameters live, and how a router sends each token to its top-k experts.', 30, {
             journey: ['blocks'],
           }),
-          p('logits-sampling', 'Logits and sampling', 'LM head to vocabulary scores, softmax, temperature, top-k, top-p, min-p, seeds and determinism.', 25, {
+          p('logits-sampling', 'Logits and sampling', 'LM head to vocabulary scores, softmax by hand, temperature, top-k, top-p, min-p, and the weighted random draw on a 0-to-1 line. Seeds and why temperature 0 still varies.', 25, {
+            status: 'ready',
             journey: ['lmhead', 'sample', 'detok'],
+          }),
+          p('generation-loop', 'The generation loop: input, reasoning and output tokens', 'One request as a growing sequence: input read in one prefill pass, hidden reasoning and visible answer tokens written one decode pass each. Stop conditions, and what each part costs in time, KV cache and money, with Claude Opus 5.5 and GPT-6.3 Astra.', 25, {
+            status: 'ready',
+            journey: ['loop', 'detok'],
+            prereqs: ['inference/logits-sampling'],
           }),
         ],
       },
@@ -260,7 +274,7 @@ export const TRACKS: Track[] = [
         id: 'J',
         title: 'J. Workloads',
         modules: [
-          p('reasoning-models', 'Serving reasoning models', 'Thinking tokens, why outputs of thousands of tokens make decode dominate cost and latency, and budgets for reasoning effort.', 25, {
+          p('reasoning-models', 'Serving reasoning models', 'Serving-side view of thinking tokens: decode-dominated batches, KV cache held by long reasoning, scheduling and routing for reasoning effort. Builds on the generation loop.', 25, {
             journey: ['loop'],
           }),
           p('multimodal-inference', 'Multimodal inference', 'A vision encoder turns an image into hundreds of tokens. What that does to prefill time, the KV cache, and cost.', 25, {
@@ -277,7 +291,8 @@ export const TRACKS: Track[] = [
           p('why-multi-gpu', 'When one GPU is not enough', 'Weights plus KV cache vs HBM size, and the options when it does not fit.', 20, {
             covers: 'Item 5',
           }),
-          p('parallelism', 'Tensor, pipeline, expert, and context parallelism', 'How GPUs exchange partial results (activations) after every layer. Gradients only in training.', 40, {
+          p('parallelism', 'Splitting a model across GPUs', 'Tensor parallelism step by step on Llama 3.1 70B (columns, rows, two all-reduces per layer), plus pipeline, expert, and data parallelism.', 40, {
+            status: 'ready',
             hardware: ['nvlink', 'network'],
             covers: 'Item 5',
           }),
@@ -474,3 +489,26 @@ export function neighbours(id: string): { prev?: ModuleRef; next?: ModuleRef } {
   const sameTrack = (m?: ModuleRef) => (m && m.track.id === ALL_MODULES[i]?.track.id ? m : undefined)
   return { prev: sameTrack(ALL_MODULES[i - 1]), next: sameTrack(ALL_MODULES[i + 1]) }
 }
+
+/**
+ * The Core path: the shortest route from zero to a complete picture of how LLMs work and
+ * how they are served. Shown on the home page next to Today's lesson.
+ */
+export const CORE_PATH: string[] = [
+  'inference/primer',
+  'inference/nn-basics',
+  'inference/tokenization',
+  'inference/embeddings',
+  'inference/attention',
+  'inference/transformer-block',
+  'inference/mlp-moe',
+  'inference/logits-sampling',
+  'inference/generation-loop',
+  'inference/training-vs-inference',
+  'inference/memory-math',
+  'inference/prefill',
+  'inference/decode',
+  'inference/kv-cache',
+  'inference/request-lifecycle',
+  'inference/parallelism',
+]

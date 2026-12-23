@@ -33,3 +33,7 @@ pnpm e2e                 # needs `npx playwright install chromium`, or PW_CHANNE
 
 `AGENTS.md` has the conventions (read by Amp and Claude Code; `CLAUDE.md` imports it).
 `docs/ROADMAP.md` has the build queue, module specs, decisions, and session log.
+
+## Author
+
+Created by Shrey Banugaria ([LinkedIn](https://in.linkedin.com/in/shrey-banugaria)). The project is open source: issues and pull requests are welcome at [github.com/Shreybanugariya/Inference_Atlas](https://github.com/Shreybanugariya/Inference_Atlas).

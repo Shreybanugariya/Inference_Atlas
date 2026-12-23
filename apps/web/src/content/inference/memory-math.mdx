@@ -1,11 +1,13 @@
 import { ParamWalkthrough } from '@/components/viz/memory-math/ParamWalkthrough'
 import { MemoryPlanner } from '@/components/viz/memory-math/MemoryPlanner'
+import { ShapeReader } from '@/components/viz/memory-math/ShapeReader'
+import { FollowOneToken } from '@/components/viz/memory-math/FollowOneToken'
 import { quiz } from './memory-math.quiz'
 import { MM } from '@/engines/memory-math/lessonNumbers'
 
 ## Why it matters
 
-Before you can reason about latency, cost, or which GPU to rent, you need to know what has to sit in GPU memory (<Term id="hbm">HBM</Term>). For Llama 3.1 8B in BF16 the weights alone are **16.06 GB**. A single request using its full 128k-token context adds another **16 GiB** of <Term id="kv-cache">KV cache</Term> on top. Quantizing the weights to INT4 cuts the first number by 4x and does nothing to the second.
+Before you can reason about latency, cost, or which GPU to rent, you need to know what has to sit in GPU memory (<Term id="hbm">HBM</Term>). For Llama 3.1 8B in BF16 the weights alone are **{MM.l8WeightsBf16GB} GB**. A single request using its full 128k-token context adds another **16 GiB** of <Term id="kv-cache">KV cache</Term> on top. Quantizing the weights to INT4 cuts the first number by 4x and does nothing to the second.
 
 Every serving decision you will make later (batch size, max context, how many GPUs, which quantization) is this arithmetic plus a latency target.
 
@@ -24,13 +26,37 @@ Every model on the Hugging Face Hub ships a `config.json`. For a Llama-style mod
 | `num_key_value_heads` | $n_{kv}$ | 8 |
 | `vocab_size` | $V$ | 128256 |
 
-Head size is $h = d / n_h = 128$. Each part of the model is just a few matrices:
+Head size is $h = d / n_h = 128$.
 
-- **Embedding matrix**: $V \times d$. One row per token ID.
-- **Attention, per layer**: $W_q$ is $d \times n_h h$, $W_k$ and $W_v$ are $d \times n_{kv} h$ each, $W_o$ is $n_h h \times d$. Because $n_{kv} < n_h$ (<Term id="gqa">grouped-query attention</Term>), $W_k$ and $W_v$ are 4x narrower than $W_q$.
-- **MLP, per layer**: <Term id="swiglu">SwiGLU</Term> has three matrices, gate and up ($d \times d_{ff}$) and down ($d_{ff} \times d$).
+#### How to read a shape
+
+In plain words: a weight matrix is a grid of learned numbers, and its shape says how big the grid is. This site writes shapes the way PyTorch and Hugging Face store them, **[out, in]**: one row per number that comes out, one column per number that goes in. Each output is one row dotted with the input, exactly like a neuron in the previous lesson. The number of weights is rows x columns.
+
+So when you open a real Llama checkpoint and see `k_proj` with shape `[1024, 4096]`, read it as "4,096 numbers in, 1,024 out". The embedding table is the one exception: its rows are vocabulary tokens and you pick one row instead of multiplying, so `embed_tokens` is `[128256, 4096]`.
+
+<ShapeReader />
+
+#### Follow one token through the model
+
+Those matrices are not separate things. They are the stations **one token's vector** passes through, in order. Press play and watch the vector change size: it enters at 4,096 numbers, splits into a query (4,096) and a smaller key and value (1,024 each), comes back to 4,096, widens to 14,336 in the MLP, shrinks back to 4,096, and does all of that once per layer. At the end the LM head turns it into one score per vocabulary token. The rectangles are drawn to one scale, so a wider box really is a bigger matrix.
+
+<FollowOneToken />
+
+<Callout type="intuition" title="Why the same matrix has different shapes in different models">
+`[32,000, 4,096]` is Mistral 7B's embedding table (32,000 tokens in its vocabulary). Llama 3.1 8B has the same 4,096-number vectors but a much bigger vocabulary, so its table is `[128,256, 4,096]`. Everything inside the layers (q_proj, k_proj, v_proj, o_proj and the three MLP matrices) has the same shape in both, because both use $d = 4{,}096$, 32 query heads, 8 KV heads and $d_{ff} = 14{,}336$.
+</Callout>
+
+#### Now count what you just walked through
+
+Every station's weights, times how many times it appears, is the whole model. In symbols:
+
+Shapes are [out, in], as in the checkpoint:
+
+- **Embedding matrix** (`embed_tokens`): $V \times d$. One row per token ID.
+- **Attention, per layer**: `q_proj` is $n_h h \times d$, `k_proj` and `v_proj` are $n_{kv} h \times d$ each, `o_proj` is $d \times n_h h$. Because $n_{kv} < n_h$ (<Term id="gqa">grouped-query attention</Term>), K and V have 4x fewer outputs than Q.
+- **MLP, per layer**: <Term id="swiglu">SwiGLU</Term> has three matrices. `gate_proj` and `up_proj` ($d_{ff} \times d$) both read the same input side by side; their outputs are multiplied number by number (after SiLU on the gate); `down_proj` ($d \times d_{ff}$) reads that product.
 - **Norms**: two vectors of length $d$ per layer plus one at the end. Tiny, but real learned weights.
-- **LM head**: $d \times V$, unless the model ties it to the embedding matrix (Llama 3.1 8B does not).
+- **LM head** (`lm_head`): $V \times d$, unless the model ties it to the embedding matrix (Llama 3.1 8B does not).
 
 $$
 P = Vd + L\left(2d \cdot n_h h + 2d \cdot n_{kv} h + 3 d \, d_{ff} + 2d\right) + d + Vd
@@ -45,7 +71,7 @@ Before you step through it, commit to a number:
   explain={`${MM.l8Params.toLocaleString('en-US')} parameters x 2 bytes = ${MM.l8WeightsBf16GB} GB. Rule of thumb: 2 GB per billion parameters in BF16.`}
 />
 
-Step through it for a real model:
+Step through the count for a real model, part by part:
 
 <ParamWalkthrough />
 
@@ -92,12 +118,12 @@ $$
 Notice what is **not** in that formula: the weight precision. That is why quantizing weights frees memory once, while the KV cache keeps growing with every token and every user. You will see this live in the planner below.
 
 <Callout type="gotcha">
-GB vs GiB. This site writes weights in GB ($10^9$ bytes) because that is how model sizes are quoted. 128 KiB per token times 131,072 tokens is exactly 16 GiB, which is about 17.18 GB. GPU dashboards (nvidia-smi) report MiB, so the numbers you see there will look about 7% smaller.
+GB vs GiB. This site writes weights in GB ($10^9$ bytes) because that is how model sizes are quoted. 128 KiB per token times 131,072 tokens is exactly 16 GiB, which is about 17.18 GB. GPU dashboards (nvidia-smi) report MiB, so the same bytes look about {MM.mibVsMbPct}% smaller there than in MB (and about 7% smaller in GiB than in GB). The reverse also catches people out: an "80 GB" H100 reports 81,559 MiB, which is {MM.h100ReportedGB} GB.
 </Callout>
 
 ### 4. Everything else
 
-Weights and KV cache are the two big items. The rest is smaller but not zero: the CUDA context and libraries (cuBLAS, NCCL), temporary activation buffers for the current batch, and allocator fragmentation. Serving engines handle this by reserving a fraction of GPU memory up front. vLLM, for example, takes 90% by default (`gpu_memory_utilization=0.9`), loads the weights, measures a test forward pass, and gives whatever is left to the KV cache.
+Weights and KV cache are the two big items. The rest is smaller but not zero: the CUDA context and libraries (cuBLAS, NCCL), temporary activation buffers for the current batch, and allocator fragmentation. Serving engines handle this by reserving a fraction of GPU memory up front. vLLM, for example, takes 90% of the memory the driver reports by default (`gpu_memory_utilization=0.9`), loads the weights, measures a test forward pass, and gives whatever is left to the KV cache. On an H100 that budget is 0.9 x {MM.h100ReportedGB} GB = **{MM.h100BudgetGB} GB**.
 
 ## Interactive: plan the memory for a deployment
 
@@ -166,7 +192,7 @@ KV per token    : 131,072 bytes (128 KiB)
 KV at 128k ctx  : 16 GiB
 ```
 
-[Open this as a notebook in Colab](https://colab.research.google.com/github/Shreybanugariya/Learn_Inference_Engineering/blob/main/notebooks/inference_memory_math.ipynb) (no GPU needed). It also has a cell that counts any Hugging Face model.
+[Open this as a notebook in Colab](https://colab.research.google.com/github/Shreybanugariya/Inference_Atlas/blob/main/notebooks/inference_memory_math.ipynb) (no GPU needed). It also has a cell that counts any Hugging Face model.
 
 To read the config for any model instead of typing it, use `AutoConfig.from_pretrained("<repo id>")` from `transformers`. It downloads only the small JSON file, not the weights.
 
@@ -189,7 +215,7 @@ To read the config for any model instead of typing it, use `AutoConfig.from_pret
 <Callout type="interview" title="Can you serve Llama 3.1 70B on one 80 GB GPU?">
 Answer out loud before reading on.
 
-In BF16, no: the weights alone are 141 GB. In FP8 the weights are about 70.6 GB, so with about 2 GB of runtime overhead roughly 7.4 GB is left for the KV cache. At 320 KiB per token that is about 22,700 tokens in total, shared across every concurrent request. That fits a few long conversations, not a busy service. Options: an FP8 KV cache (doubles the tokens), INT4 weights (frees about 35 GB more, with some accuracy cost), or two GPUs with tensor parallelism (BF16 across 160 GB leaves room for about 45,000 tokens).
+In BF16, no: the weights alone are {MM.l70Bf16GB} GB. In FP8 they are about {MM.l70Fp8GB} GB. Then size the budget the way the server will: vLLM uses 90% of the {MM.h100ReportedGB} GB the H100 reports, so {MM.h100BudgetGB} GB. Subtract the weights and roughly 2 GB of runtime overhead (an assumption; measure it), and about {MM.l70Fp8KvLeftGB} GB is left for the KV cache. At {MM.l70KvPerTokenKiB} KiB per token that is about {MM.l70Fp8KvTokens.toLocaleString('en-US')} tokens in total, shared across every concurrent request: a couple of long conversations, not a busy service. Options: an FP8 KV cache (doubles the tokens), INT4 weights (frees about 35 GB more, with some accuracy cost), or two GPUs with tensor parallelism (BF16 weights split across two budgets leaves about {MM.l70Tp2KvTokens.toLocaleString('en-US')} tokens).
 
 The interviewer is checking that you size the KV cache, not just the weights.
 </Callout>

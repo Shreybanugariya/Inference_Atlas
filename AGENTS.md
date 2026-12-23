@@ -104,6 +104,16 @@ and the Mark complete button. The MDX file supplies these sections, in this orde
    list of keyword groups) for the self-check.
 9. **Go deeper**: `Sources`, each with a one-line reason.
 
+Core path first: `CORE_PATH` in `content/curriculum.ts` lists the lessons to build next, in
+order. Closed models (Claude, GPT, Gemini): never state sizes or architectures; teach what
+their APIs expose, from provider docs, with the date checked.
+
+Basics first: write for someone who has only read `inference/primer`. Introduce each new
+term in one plain sentence before any formula, and link core terms to their primer card
+(`/inference/primer#kv-cache`) or wrap them in `<Term>`. See the teaching principle in the
+roadmap. `ConceptCard` (term, one-liner, analogy, why, deeper links, diagram) is the
+format for introducing a core idea.
+
 Available in MDX without imports: `Callout`, `ShapeTag`, `NumbersTable`, `Quiz`,
 `ExplainBack`, `Sources`, `Term` (glossary hover card), `Predict` (guess, then reveal).
 Import module-specific vizzes at the top of the MDX file.

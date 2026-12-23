@@ -1,0 +1,185 @@
+import { RequestFlow } from '@/components/viz/request-lifecycle/RequestFlow'
+import { quiz } from './request-lifecycle.quiz'
+import { RL } from '@/engines/request-lifecycle/lessonNumbers'
+
+## Why it matters
+
+When you press Enter in a chat app, your message does not go to "the model". It goes through an API server, a router, one pool of GPUs that reads your prompt, often another pool that writes the answer, and a stream back to your browser. Every technique in the [primer](/inference/primer) lives at one specific point on that path.
+
+Knowing the path is how you debug real problems: "the first word is slow" and "the text streams slowly" have causes at different stops, and different fixes.
+
+<Callout type="intuition" title="How this connects">
+The [guided journey](/journey) followed one prompt inside one GPU. This lesson zooms out to the whole serving system, with many GPUs and many users. Each stop links back to the primer card that explains the idea.
+</Callout>
+
+## Theory
+
+### The path, stop by stop
+
+Picture a chat where you have already exchanged 12 messages and now ask a new question:
+
+```text
+Browser: [system rules + turns 1..12 + new question]
+   |
+   v
+[0. API server]  chat template -> tokenize -> queue
+   |
+   v
+[1. KV-aware router]  -> replica most likely to hold this chat's prefix in cache
+   |
+   v
+[2. Prefill pool]  reads the prompt in one parallel pass
+   |   prefix caching: skip the cached turns 1..12, prefill only the new part
+   |   PagedAttention: KV cache stored in pages
+   |   tensor / expert parallelism across GPUs, quantized weights
+   |   -> the FIRST token comes out here  (TTFT)
+   v   KV cache copied over NVLink (same server) or RDMA (between servers)
+[3. Decode pool]  one token per pass for every user in the running batch
+   |   continuous batching: requests join and leave every step
+   |   speculative decoding: draft several tokens, verify them in one pass
+   v
+[4. Detokenize + stream]  -> your screen, token by token  (TPOT)
+
+Measured afterwards, not a stop on the path:
+goodput = requests per second that met both the TTFT and the TPOT targets
+```
+
+Four points people often get wrong:
+
+1. **The router's view of the cache can be stale, but it is not blind.** Two approaches exist. A simple router *predicts*: it sends requests whose first tokens hash the same way to the same machine, and hopes the cache is still there (OpenAI's documentation describes routing on a hash of the prompt's first tokens, with caches living on individual machines). Open-source stacks go further and *listen*: vLLM, SGLang and TensorRT-LLM can publish an event every time a cache block is stored or evicted, and routers such as NVIDIA Dynamo and llm-d keep a near-real-time map of which engine holds which prefix (vLLM's production stack asks an LMCache controller instead). Events still arrive a little late, so a request can land just after its prefix was evicted, and then the whole prompt is prefilled again.
+2. **The first token comes from prefill**, not from decode. The prefill pass ends with logits for the next token.
+3. **Continuous batching is what makes decode affordable**: one weight read from GPU memory serves every request in the batch.
+4. **Goodput is a measurement**, not a component. It tells you how many requests per second met your latency promises.
+
+### Play with it
+
+Llama 3.1 8B on one H100, batch size 1, ideal efficiency. Step through the stops, then switch techniques on and off and watch the time bar and the targets:
+
+<RequestFlow />
+
+<Predict
+  question={`A 6,000-token prompt where the first 4,000 tokens are already cached. With prefix caching on, roughly how many milliseconds does prefill take? (Without caching it is about ${RL.prefillNoCacheMs} ms.)`}
+  answer={RL.prefillCacheMs}
+  unit="ms"
+  explain={`About ${RL.prefillCacheMs} ms: only the 2,000 new tokens go through the matrix multiplies. It is a bit more than a third of the full time because those new tokens still attend to the 4,000 cached ones, reading their K and V. The saving goes straight into time to first token.`}
+/>
+
+### What each technique fixes
+
+| Symptom | Stop | Technique | In this example |
+|---|---|---|---|
+| Slow first token on long chats | Router, prefill | Prefix caching + KV-aware routing | Prefill {RL.prefillNoCacheMs} ms to {RL.prefillCacheMs} ms |
+| Streaming stutters when big prompts arrive | Prefill vs decode | Disaggregated serving (or chunked prefill) | Costs a {RL.transferMB} MB KV copy, about {RL.transferMs} ms over NVLink |
+| Text streams slowly | Decode | Speculative decoding | {RL.tokensPerStep} tokens per pass at 70% acceptance: {RL.tpotMs} ms to {RL.tpotSpecMs} ms per token |
+| Model does not fit or one GPU is too slow | Prefill and decode pools | [Tensor / expert parallelism](/inference/parallelism), quantization | |
+| Too many users | Whole system | Continuous batching, more replicas | |
+
+<Callout type="simplified">
+The simulator serves one request alone. In production, batching changes everything: a long prefill on a shared GPU delays the decode steps of every other user (which is exactly why disaggregated serving exists), and queue wait depends on traffic. The KV transfer assumes NVLink inside one server; between servers RDMA is slower. Speculative decoding assumes the draft model costs 10% of a big-model pass per draft token; real ratios depend on the draft model.
+</Callout>
+
+### The same ideas in Claude, GPT, and Gemini
+
+You cannot see inside closed models, but their APIs expose these exact ideas:
+
+- **Prompt caching** is prefix caching with a price tag. Anthropic, OpenAI, and Google all discount cached input tokens, and all reward putting large, stable content (system prompt, documents, tools) at the start of the prompt, where it can be reused.
+- **Routing by prefix** shows up in the docs too: OpenAI routes by a hash of the first tokens, so requests that share a prefix land where the cache is.
+- **Input and output tokens are priced differently**: input is mostly prefill, output is decode.
+- **Batch APIs** trade latency for price: no latency target, so the provider can fill GPUs with huge batches.
+
+The [primer](/inference/primer#closed-vs-open) has the details, with sources.
+
+## Code
+
+There is no single script for a whole serving stack, but you can see the first-token and per-token split from any streaming API or local server. With an OpenAI-compatible endpoint (vLLM, SGLang, and most providers offer one), time the first chunk and the gaps between chunks:
+
+```python
+import time
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")  # e.g. a local vLLM server
+
+start = time.perf_counter()
+first = None
+gaps, last = [], None
+stream = client.chat.completions.create(
+    model="meta-llama/Llama-3.1-8B-Instruct",
+    messages=[{"role": "user", "content": "Explain why the sky is blue in 200 words."}],
+    stream=True,
+)
+for chunk in stream:
+    now = time.perf_counter()
+    if first is None:
+        first = now - start          # time to first token (TTFT)
+    elif last is not None:
+        gaps.append(now - last)      # inter-token gaps (TPOT)
+    last = now
+
+print(f"TTFT {first*1000:.0f} ms, median TPOT {sorted(gaps)[len(gaps)//2]*1000:.1f} ms")
+```
+
+This needs a running server, so the output depends on your hardware and load; there is no fixed output to show. Run it twice with the same long system prompt and watch TTFT drop on the second run if prefix caching is on.
+
+## Numbers to remember
+
+<NumbersTable
+  rows={[
+    { what: 'Prefill, 6,000 tokens, Llama 3.1 8B, H100 (ideal)', value: `${RL.prefillNoCacheMs} ms`, sourceLabel: 'derived' },
+    { what: 'Same, with 4,000 tokens cached', value: `${RL.prefillCacheMs} ms`, sourceLabel: 'derived' },
+    { what: 'KV cache to move for 6,000 tokens (8B, BF16)', value: `${RL.transferMB} MB`, sourceLabel: 'derived' },
+    { what: 'Tokens per pass, speculative decoding, 4 drafts at 70% acceptance', value: String(RL.tokensPerStep), source: 'https://arxiv.org/abs/2211.17192', sourceLabel: 'Leviathan et al., eq. 1' },
+  ]}
+/>
+
+## Interview angle
+
+<Callout type="interview" title="Design the serving path for a chat product with long conversations and a 300 ms TTFT target">
+Answer out loud before reading on.
+
+Long conversations mean long prompts that are mostly repeated, so prefix caching is the biggest lever, and it only works if a KV-aware router sends each conversation back to the replica holding its cache. Size the KV cache memory for the hit rate you need. If long new prompts make streaming stutter for other users, separate prefill from decode (disaggregation) or use chunked prefill. Use tensor parallelism only as much as the model and latency need, then scale with replicas. Measure goodput against both TTFT and TPOT targets, not average throughput. A strong answer names where each technique sits on the path.
+</Callout>
+
+## Check yourself
+
+<Quiz questions={quiz} />
+
+<ExplainBack
+  prompt="Walk a request from the browser to the last streamed token. Name each stop and one technique that lives there."
+  keyPoints={[
+    { label: 'Router picks a replica that has the prefix cached', match: [['router', 'route'], ['cache', 'prefix']] },
+    { label: 'Prefill reads the prompt and produces the first token', match: [['prefill'], ['first', 'ttft', 'prompt']] },
+    { label: 'Decode generates one token per pass, batched', match: [['decode'], ['token', 'batch']] },
+    { label: 'Goodput is measured against latency targets', match: [['goodput'], ['target', 'slo', 'latency']] },
+  ]}
+/>
+
+## Go deeper
+
+<Sources
+  items={[
+    {
+      title: 'DistServe: Disaggregating Prefill and Decoding for Goodput-optimized LLM Serving',
+      url: 'https://arxiv.org/abs/2401.09670',
+      kind: 'paper',
+      why: 'Why separating prefill and decode pools raises the rate of requests served within TTFT and TPOT targets.',
+    },
+    {
+      title: 'OpenAI: Prompt caching guide',
+      url: 'https://developers.openai.com/api/docs/guides/prompt-caching',
+      kind: 'docs',
+      why: 'A production system describing prefix-hash routing and per-machine caches: KV-aware routing in the wild.',
+    },
+    {
+      title: 'Anthropic: Prompt caching',
+      url: 'https://platform.claude.com/docs/en/build-with-claude/prompt-caching',
+      kind: 'docs',
+      why: 'How the prefix is defined (tools, then system, then messages) and how cache reads and writes are priced.',
+    },
+    {
+      title: 'Efficient Memory Management for LLM Serving with PagedAttention',
+      url: 'https://arxiv.org/abs/2309.06180',
+      kind: 'paper',
+      why: 'The paged KV cache that makes batching many requests and sharing prefixes practical.',
+    },
+  ]}
+/>

@@ -92,6 +92,31 @@ Llama 3.1 8B and a prefill / decode toggle. Later: a hardware overlay (where eac
 | Warm cream light theme (in the spirit of learn-arduino) | done |
 | `notebooks/` with `inference_memory_math.ipynb` and a Colab link from the lesson | done |
 
+## Core path
+
+`CORE_PATH` in `content/curriculum.ts` is the 16-lesson route from zero to a complete
+picture (primer, neural networks, tokenization, embeddings, attention, block, MLP/MoE,
+sampling, the generation loop, training vs inference, memory math, prefill, decode, KV cache, request
+lifecycle, parallelism). It shows on the home page next to Today's lesson. Build the
+remaining Core path lessons before other modules, in path order.
+
+## Closed models (Claude, GPT, Gemini)
+
+Their weights, sizes, and serving setups are not published. Never state them. Teach what
+their APIs expose (prompt caching, batch APIs, streaming, input vs output pricing, routing
+by prefix) from the providers' own docs, with a "checked on" date in the text, and use
+open-weight relatives (OpenAI gpt-oss, Google Gemma) for real numbers.
+
+## Teaching principle: basics first
+
+The owner found the site hard to start because core terms were undefined. Every lesson must
+be readable by someone who has only done the primer:
+- New terms are introduced in plain words before any formula (one sentence, then detail).
+- Link the first use of each core term to its primer card (`/inference/primer#kv-cache`) or
+  wrap it in `<Term>`; add missing terms to the glossary.
+- If a lesson needs a term the primer does not cover, add a card to the primer or a line to
+  "Five words you need first", rather than assuming it.
+
 ## Phase 0.7: review round 3 (done)
 
 | Item | Status |
@@ -117,6 +142,48 @@ Llama 3.1 8B and a prefill / decode toggle. Later: a hardware overlay (where eac
 | Batch-size slider on the journey hardware overlay (shows decode turning compute-bound) | with decode lesson | Engine already supports it via `passCost`; needs batch in frames. |
 | Learn-arduino style lesson layout (big visual + tabbed Overview / Numbers / Code / Quiz) | when 3+ lessons exist | Try on one lesson first; keep the scroll layout as fallback. |
 
+## Next phases (owner review, 2026-12-23)
+
+Order agreed with the owner: 1 fact check (done 2026-12-23), 2 Core path gaps, 3 Deploy it track, 4 beginner pass.
+
+### Phase 2: fill the Core path
+tokenization, embeddings, attention, transformer-block, mlp-moe, prefill, decode, kv-cache, and a new
+**batching** lesson (one weight read serves many users; vector-matrix becomes matrix-matrix; the
+roofline moves). Add with them:
+- **training loss**: cross-entropy from logits, perplexity (fits training-vs-inference or logits-sampling)
+- **generation settings**: EOS and stop tokens, repetition / frequency / presence penalties, logit bias,
+  per-model defaults from generation_config.json (Llama 3.1 Instruct: temperature 0.6, top-p 0.9)
+- **activation memory during prefill**, and MoE memory math (total vs active parameters)
+- each new lesson: 2+ Predict blocks, an explain-back, "what you need first" box
+
+### Phase 3: "Deploy it" track (Part M), one running example: Llama 3.1 8B then 70B on rented H100s
+1. Pick and get a GPU: which GPU fits which model, renting (RunPod, Lambda, cloud VM), drivers and CUDA, HF tokens for gated models
+2. First server: `vllm serve`, Docker image, OpenAI-compatible API, first streaming request
+3. Flags that decide capacity: --gpu-memory-utilization, --max-model-len, --max-num-seqs,
+   --max-num-batched-tokens, --kv-cache-dtype fp8, --enable-prefix-caching, chunked prefill, speculative
+   decoding; each links to memory-math
+4. Choosing quantization: FP8 vs AWQ/GPTQ vs GGUF, worked quality / speed / memory trade-off
+5. Sizing end to end: 70B on 4x H100, users at 8k context, TTFT and TPOT
+6. Benchmarking (`vllm bench serve`, concurrency sweep, TTFT/throughput curve) and monitoring
+   (/metrics: waiting requests, KV usage, TTFT and ITL histograms; Grafana)
+7. Scaling out: replicas behind a load balancer, Kubernetes (production stack, KServe, llm-d),
+   autoscaling on queue depth or KV usage, cold starts, multi-node with Ray and PP
+8. Cost ($/GPU-hour to $/M tokens, self-host vs API) and production safety (rate limits, timeouts,
+   cancellation, rollouts)
+Every lesson has a notebook and real command output, captured from a real run (never invented).
+**Deployment simulator**: pick model, GPU, vLLM flags; send simulated traffic; watch TTFT, TPOT, KV usage,
+queue. Reuses journey-tour, memory-math, request-lifecycle engines; also the "break it" / on-call mode.
+
+### Phase 4: beginner pass and viz fixes
+- "What you need first" box at the top of every lesson, linking primer cards
+- `<Term>` on the first use of every glossary term; 2-sentence "in plain words" opener before every formula
+- primer split into two days
+- Viz fixes: disaggregation toggle needs a second user arriving mid-decode (show no stutter); TP stepper
+  must draw 8 GPUs at TP=8 and show per-call all-reduce latency at decode; activation demo with movable bends
+- Exercises: 2+ Predict blocks in sampling, generation loop, request lifecycle, parallelism; explain-back in
+  sampling and generation loop; HF vs vLLM sampling-order toggle; batch-nondeterminism demo; KV-memory-per-GPU
+  calculator in parallelism; token-price knob in the generation-loop cost table
+
 ## Build queue
 
 Inference Engineering is the main track and is taught in depth. Hardware lessons are slotted
@@ -124,6 +191,7 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 
 | # | Module | Status |
 |---|--------|--------|
+| 0 | inference/primer (28 core ideas, closed vs open models, full request path) | done |
 | 1 | inference/memory-math | done |
 | 1a | inference/nn-basics | done |
 | 1b | inference/training-vs-inference | next |
@@ -133,7 +201,8 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | 5 | inference/attention | todo |
 | 6 | inference/transformer-block | todo |
 | 7 | inference/mlp-moe | todo |
-| 8 | inference/logits-sampling | todo |
+| 8 | inference/logits-sampling | done |
+| 8a | inference/generation-loop (input, reasoning, output tokens) | done |
 | 9 | inference/flops-and-bytes | todo |
 | 10 | hardware/cpu-vs-gpu | todo |
 | 11 | hardware/memory-wall | todo |
@@ -141,7 +210,7 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | 13 | inference/prefill | todo |
 | 14 | inference/decode | todo |
 | 15 | inference/latency-metrics | todo |
-| 16 | inference/request-lifecycle | todo |
+| 16 | inference/request-lifecycle | done |
 | 17 | inference/kv-cache | todo |
 | 18 | inference/gqa-mqa-mla | todo |
 | 19 | inference/paged-attention | todo |
@@ -162,7 +231,7 @@ in where an inference lesson needs them. Fine-tuning and DDIA come after the inf
 | 33 | inference/medusa-eagle | todo |
 | 34 | inference/structured-output | todo |
 | 35 | inference/why-multi-gpu | todo |
-| 36 | inference/parallelism | todo |
+| 36 | inference/parallelism (tensor parallelism in depth; PP, EP, DP overview) | done |
 | 37 | inference/collectives | todo |
 | 38 | hardware/nvlink-nvswitch | todo |
 | 39 | hardware/infiniband-rdma | todo |
@@ -250,9 +319,18 @@ Each spec lists the main visualization, what it must teach, and the engine to bu
 - **mlp-moe**. Viz: SwiGLU gate x up -> down with shapes; MoE router scoring 8 experts,
   top-2 selection per token, load per expert bar; active vs total parameters (memory still
   holds all experts).
-- **logits-sampling**. Viz: top-20 next-token probabilities; temperature, top-k, top-p,
-  min-p sliders reshape the distribution live; seeded draws. Teaches greedy vs sampling,
-  why temperature 0 is not always deterministic on GPUs (batch-dependent kernels).
+- **logits-sampling** (done). Softmax by hand (exp, sum, divide, with a temperature knob);
+  sampling lab on 10 illustrative logits for "The sky is ___" with temperature, top-k,
+  top-p, min-p, presets, a 0-to-1 cumulative line where a seeded r picks the token, Draw
+  100 with observed vs expected shares. Order of filters from transformers and vLLM
+  sources. Numbers are labelled illustrative (owner's choice, 2026-12-22); a real
+  in-browser model is a later option.
+- **generation-loop** (done). One request as a growing sequence: input (prefill),
+  reasoning (decode, hidden), answer (decode, streamed). Stop reasons: end token, output
+  cap, context window. Claude Opus 5.5 and GPT-6.3 Astra token rules from their docs
+  (effort settings, cap covers reasoning + answer, reasoning billed as output, usage
+  fields). Timing on Llama 3.1 8B / H100 as an open-weight stand-in; effort token counts
+  and prices illustrative. `reasoning-models` (Part J) is now the serving-side follow-up.
 
 ### D. Performance fundamentals
 - **flops-and-bytes**. 2 FLOPs per parameter per token, attention FLOPs growing with
@@ -434,6 +512,16 @@ explain-back journal export; OG images; 3D embedding projector.
 | 2026-12-16 | User setup lives in ProgressData; theme and hide-planned stay device-local | Setup is user data and must sync with the future API | Claude |
 | 2026-12-16 | Forward FLOPs count matmul parameters only (no embedding table) | The embedding is a lookup; counting it overstated prefill time by about 7% for 8B | Claude |
 | 2026-12-16 | Link bandwidths stored per direction | Vendor tables add both directions; load-time math needs one way | Claude |
+| 2026-12-17 | Added `inference/primer` as the first lesson, with one running analogy (a restaurant kitchen) | Owner needs the vocabulary before depth | Claude |
+| 2026-12-22 | Primer grows beyond 12 terms (now 28) and ends with the full request path | Owner wants a one-stop resource | Claude |
+| 2026-12-22 | Core path shown alongside Today's lesson | Owner choice | Claude |
+| 2026-12-22 | NVLink stored per direction (450 GB/s on H100); tensor-parallel math uses ring all-reduce, no overlap, no fixed latency | NVIDIA quotes 900 GB/s bidirectional; assumptions labelled in the lesson | Claude |
+| 2026-12-22 | Request lifecycle and parallelism built before the lessons they lean on | Owner choice: motivation first, details later | Claude |
+| 2026-12-23 | Weight shapes are written [out, in] everywhere, with checkpoint names (q_proj, k_proj, down_proj) | Matches nn.Linear and the files a reader opens; Megatron's column/row names explained in a callout | Owner, Claude |
+| 2026-12-23 | Cost engine counts causal attention FLOPs (4 x heads x head_dim x layers per query-key pair) and the LM head only at the last position | Without attention, a 100k-token prefill was 3x too fast | Owner, Claude |
+| 2026-12-23 | Memory traffic per pass = multiplied weights only (embedding rows are gathered, not read whole) | Charging the full embedding table overstated decode time by 7% | Claude |
+| 2026-12-23 | GPU memory budgets use the driver-reported size (H100: 81,559 MiB = 85.52 GB) x gpu_memory_utilization | vLLM's 0.9 applies to the reported total, not the "80GB" label | Owner, Claude |
+| 2026-12-23 | Every number in prose comes from a lessonNumbers export; no hand-typed figures | Hand-typed numbers drifted after engine fixes | Owner, Claude |
 
 ## Session log
 
@@ -470,3 +558,42 @@ explain-back journal export; OG images; 3D embedding projector.
   backprop stepper on a 2-2-1 network (loss 0.72 -> 0.0022, hand-checked). 52 unit and 42
   Playwright tests pass. GitHub repo is public and matches local; Claude still has no push
   access. Next: inference/training-vs-inference.
+- 2026-12-17, Claude: Owner asked for basics before depth. Added `inference/primer`: 12
+  concept cards (open weights, quantization, prefill vs decode, KV cache, PagedAttention,
+  prefix caching, speculative decoding, tensor and expert parallelism, disaggregated
+  serving, KV-aware routing, goodput), each with a plain sentence, restaurant analogy,
+  diagram, engine-backed number, and deep-dive link; 6-question quiz; 8 glossary terms;
+  internal MDX links now use the router. 53 unit and 46 Playwright tests pass. Next:
+  inference/training-vs-inference.
+- 2026-12-22, Claude: Built `inference/request-lifecycle` (corrected production path,
+  interactive timeline with prefix caching, disaggregation, speculative decoding, SLOs and
+  goodput; engine tested: 6,000-token prompt prefill 91 -> 30 ms with 4,000 cached) and
+  `inference/parallelism` (tensor parallelism on Llama 3.1 70B with a stepper; engine
+  proves the column/row split is exact and costs 160 all-reduces per pass). Primer expanded
+  to 28 cards with a Claude/GPT/Gemini part (provider facts from their docs, checked
+  2026-12-22) and a "putting it all together" path. Core path on the home page. 11 new
+  glossary terms. 71 unit and 56 Playwright tests pass. Next: Core path lessons in order,
+  starting with inference/tokenization.
+- 2026-12-22 (later), Claude: Owner found the memory-math walkthrough confusing. Added
+  "How to read a shape" (clickable [3, 2] multiply and [5, 3] embedding lookup) and
+  "Follow one token" (engine `tokenWalk`: 14 steps drawn to one scale, tested to add up to
+  totalParams for every model) above the parameter count. Built `inference/logits-sampling`
+  and `inference/generation-loop` (engines `sampling`, `generation-loop` with hand-checked
+  tests), added the generation loop to the Core path after sampling, split the tour's LM
+  head chapter into LM head and an interactive sampling chapter, added an "input,
+  reasoning and output tokens" tour chapter, 7 glossary terms. 100 unit and 66 Playwright
+  tests pass. Work copied into the owner's local folder (S:\Practicals\inference),
+  uncommitted for the owner to review. Next: model architecture explorer (Llama, Mistral,
+  gpt-oss, Gemma, DeepSeek from verified config.json), then Core path lessons in order.
+- 2026-12-23, Claude: Owner fact-check review. Fixed: SwiGLU described as sequential (nn-basics); shapes
+  now [out, in] with checkpoint names everywhere (ShapeReader, Follow one token redrawn rows = outputs,
+  ShapeTag tooltip, journey panels, parallelism stepper, Megatron naming callout); router "cannot know"
+  replaced with predict vs listen (KV events: Dynamo, llm-d; LMCache controller in vLLM production stack);
+  closed-model claim removed from parallelism; pipeline bubbles cost throughput, not latency; logprobs are
+  log-probabilities after softmax; MiB gap 4.6% (GiB 7%); removed the screenshot reference; primer card
+  numbers and "twelve"; 70B interview recomputed from the reported 85.52 GB x 0.9 budget (13,500 KV tokens
+  in FP8); hand-typed 100 tok/s, 18x, 91 ms replaced by engine values. Engine: attention FLOPs added
+  (100k-token prefill on 8B/H100 is 4.06 s, was 1.5 s), LM head at the last position only, cached-prefix
+  prefill still attends to the cache, embedding table not charged as memory traffic (decode 4.48 ms, 221
+  tok/s), batchDecodeCost for batches. Added Llama 3.1 Instruct defaults (temperature 0.6, top-p 0.9) and
+  its three end tokens, InfiniBand vs NVLink ratio. 102 unit and 68 Playwright tests pass. Next: Phase 2.
