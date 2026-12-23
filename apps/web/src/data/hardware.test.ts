@@ -11,6 +11,9 @@ describe('hardware data', () => {
   it('PCIe is stored one way (half the bidirectional datasheet figure)', () => {
     expect(getHardware('h100-sxm').pcieGBsPerDirection).toBe(64)
   })
+  it('NVLink is stored one way: 450 GB/s of the 900 GB/s bidirectional total', () => {
+    expect(getHardware('h100-sxm').nvlinkGBsPerDirection).toBe(450)
+  })
   it('dense BF16 is half the sparse datasheet number', () => {
     expect(denseBf16Tflops(getHardware('h100-sxm'))).toBeCloseTo(989.5, 1)
   })

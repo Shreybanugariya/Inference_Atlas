@@ -4,7 +4,7 @@ export const quiz: QuizQuestion[] = [
   {
     id: 'layer-is-matmul',
     q: 'A layer has 4,096 inputs and 14,336 neurons, with no biases. What is it, computationally?',
-    options: ['14,336 separate if-statements', 'One matrix multiply with a 4,096 x 14,336 weight matrix', 'A lookup table with 14,336 rows', 'A sorting step'],
+    options: ['14,336 separate if-statements', 'One matrix multiply with a [14,336, 4,096] weight matrix (out, in)', 'A lookup table with 14,336 rows', 'A sorting step'],
     answer: 1,
     explain: 'Each neuron is a dot product of the input with its row of weights. All neurons together are one matrix multiply, which is exactly what GPUs are built to do fast.',
   },

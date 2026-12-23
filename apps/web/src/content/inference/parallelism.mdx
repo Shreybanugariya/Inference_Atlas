@@ -1,0 +1,214 @@
+import { TensorParallelStepper } from '@/components/viz/parallelism/TensorParallelStepper'
+import { TensorParallelViz, PipelineParallelViz, ExpertParallelViz, ReplicasViz } from '@/components/viz/primer/PrimerVisuals'
+import { quiz } from './parallelism.quiz'
+import { PAR } from '@/engines/parallelism/lessonNumbers'
+
+## Why it matters
+
+Llama 3.1 70B has {PAR.params70B}B parameters: {PAR.weights70GB} GB in BF16. One H100 has {PAR.gpuGB} GB. It does not fit, before you even add a KV cache. So open-weight models this size are served by splitting them across several GPUs that cooperate on every single token. (Closed providers do not publish how they split their models; the techniques here are the public, standard ones.)
+
+How you split it decides how fast it runs, how much the GPUs talk to each other, and which hardware you need. This lesson starts with the most important split, **tensor parallelism**, step by step on real shapes.
+
+<Callout type="intuition" title="How this connects">
+From the [primer](/inference/primer#tensor-parallelism) you know the words. From [What a neural network is](/inference/nn-basics) you know a layer is a matrix multiply. Here you will see what happens when that matrix multiply is cut into pieces and spread over GPUs.
+</Callout>
+
+## Theory
+
+### 1. Four ways to split the work
+
+| Strategy | What is split | What GPUs exchange | Typical use |
+|---|---|---|---|
+| **Tensor parallelism** | Every weight matrix, inside every layer | Partial sums, twice per layer (all-reduce) | Model too big or too slow for one GPU; inside one server |
+| **Pipeline parallelism** | The stack of layers into stages | Activations at each stage boundary | Very large models across servers |
+| **Expert parallelism** | The experts of a Mixture-of-Experts model | Tokens, to and from their experts (all-to-all) | MoE models such as DeepSeek-V3 |
+| **Data parallelism (replicas)** | Nothing: full copies of the model | Nothing during inference | More users once the model fits |
+
+Real deployments combine them: for example tensor parallelism inside each 8-GPU server, pipeline parallelism across servers, and several replicas of that whole setup behind a router.
+
+### 2. Tensor parallelism, step by step
+
+The trick is to split matrices so that every GPU can work alone for as long as possible, and to meet only when the math forces it. For one Llama block:
+
+```text
+x [T, 8,192] is copied to every GPU
+  |
+  |  ATTENTION: split by heads (q_proj, k_proj, v_proj split along their OUTPUTS)
+  |   GPU g computes its own query heads (and KV heads), keeps its own KV cache
+  |   o_proj split along its INPUTS -> each GPU has a partial sum a_g [T, 8,192]
+  v
+NVLink all-reduce #1:  a = a_0 + a_1 + ...   (every GPU now holds the same a)
+  |
+  |  MLP: gate_proj and up_proj split along OUTPUTS -> each GPU holds a slice [T, 28,672/N]
+  |   SiLU(gate) x up on the slice: local, no communication
+  |   down_proj split along INPUTS -> each GPU has a partial sum z_g [T, 8,192]
+  v
+NVLink all-reduce #2:  z = z_0 + z_1 + ...   (identical on every GPU -> next layer)
+```
+
+<Callout type="gotcha" title="Columns or rows? Depends on who writes the matrix">
+The Megatron-LM paper writes a layer as $Y = XA$, with $A$ stored [in, out]. In that notation, splitting the outputs is "column-parallel" and splitting the inputs is "row-parallel", and those names stuck in vLLM's code (`ColumnParallelLinear`, `RowParallelLinear`). PyTorch stores the same weight as [out, in], so a column-parallel split cuts the *rows* of the tensor you see in the checkpoint. This lesson says "outputs" and "inputs" to avoid the confusion.
+</Callout>
+
+Step through it on Llama 3.1 70B. Change the number of GPUs and switch between a 2,000-token prefill and a single decode token:
+
+<TensorParallelStepper />
+
+<Predict
+  question="Llama 3.1 70B has 80 layers. How many all-reduces does one tensor-parallel forward pass need?"
+  answer={PAR.allReduces}
+  unit="all-reduces"
+  tolerancePct={5}
+  explain={`Two per layer (after attention, after the MLP): 2 x 80 = ${PAR.allReduces}, on every pass, whether it processes 2,000 prompt tokens or one new token.`}
+/>
+
+<Callout type="intuition" title="Why split outputs first, inputs second">
+If the first matrix were split along its inputs, every GPU would hold a partial sum of the hidden layer, and SiLU cannot be applied to a partial sum: SiLU(a + b) is not SiLU(a) + SiLU(b). You would have to add them up first, which means one more all-reduce. Splitting the first matrices along their outputs gives each GPU complete values for its slice, so the nonlinearity runs locally, and the second matrix, split along its inputs, produces partial sums that a single all-reduce combines.
+</Callout>
+
+### 3. What it costs
+
+With 4 GPUs, each holds {PAR.perGpuTp4GB} GB of weights instead of {PAR.weights70GB} GB, and has room left for KV cache. With 2 GPUs it is {PAR.perGpuTp2GB} GB each: it fits, but barely, with little room for users. Each GPU also handles {PAR.qHeadsTp4} of the 64 query heads and {PAR.kvHeadsTp4} of the 8 KV heads at TP=4, so the KV cache is split too.
+
+The price is communication. On H100s, NVLink moves {PAR.nvlinkOneWay} GB/s in each direction per GPU. For a 2,000-token prefill at TP=4, the {PAR.allReduces} all-reduces take about {PAR.prefillCommMs} ms, against {PAR.prefillComputeMs} ms of math: roughly {PAR.prefillCommPct}% of the pass if they do not overlap. During decode the messages are tiny (one token's vector), so bandwidth barely matters, but each all-reduce still has a fixed startup cost, and 160 of them per token add up.
+
+<Callout type="simplified">
+The calculator assumes ring all-reduce, BF16 activations, no overlap between communication and compute, and leaves out the fixed per-call latency of each all-reduce. Real engines overlap some communication with compute and use NVSwitch features that speed up reductions. Treat the numbers as the right order of magnitude.
+</Callout>
+
+This is why tensor parallelism stays inside one server, where GPUs share NVLink and NVSwitch. Between servers the network is about 9x slower (a 400 Gb/s InfiniBand link per GPU is 50 GB/s, against 450 GB/s of NVLink), and 160 all-reduces per token would stall everything.
+
+### 4. The other three splits
+
+<ConceptCard
+  id="pipeline"
+  n={1}
+  term="Pipeline parallelism"
+  oneLiner="Give each GPU a consecutive block of layers. Activations flow from one GPU to the next, like an assembly line."
+  analogy="An assembly line of chefs: the first does steps 1 to 20 of every dish, then passes the tray to the next."
+  why="GPUs only exchange activations at stage boundaries, so it works over slower links between servers. For one request it adds only the small hand-off between stages; it does not make that token faster either, because the stages run one after another. The real cost is bubbles: stages sit idle while waiting for work, which wastes GPU time and throughput unless many requests keep the pipeline full."
+>
+  <PipelineParallelViz />
+</ConceptCard>
+
+<ConceptCard
+  id="expert"
+  n={2}
+  term="Expert parallelism"
+  oneLiner="In a Mixture-of-Experts model, put different experts on different GPUs and send each token to the GPUs holding the experts its router picked."
+  analogy="Specialist stations in different corners of the kitchen. Each item of an order is carried to the stations it needs and back."
+  why="MoE models have far more parameters than any GPU holds, but each token uses only a few experts. The cost is all-to-all traffic in every MoE layer, and load imbalance when many tokens pick the same expert."
+  deeper={[{ href: '/inference/moe-inference', label: 'Serving MoE models' }]}
+>
+  <ExpertParallelViz />
+</ConceptCard>
+
+<ConceptCard
+  id="replicas"
+  n={3}
+  term="Data parallelism (replicas)"
+  oneLiner="Run several full copies of the model (each may itself use tensor parallelism) and spread users across them."
+  analogy="Opening more identical kitchens. They never talk to each other; the host just seats guests at whichever has room."
+  why="Once a model fits, replicas are the simplest way to serve more users, with no communication cost. The router in front of them decides which replica gets each request, which is where KV-aware routing comes in."
+  deeper={[{ href: '/inference/kv-aware-routing', label: 'Routing across replicas' }]}
+>
+  <ReplicasViz />
+</ConceptCard>
+
+<Callout type="gotcha" title="Inference vs training">
+In inference, GPUs exchange **activations** only. In training, data-parallel copies also exchange **gradients** after every step, which is much more traffic. Many parallelism articles are written for training; check which one you are reading.
+</Callout>
+
+## Code
+
+You can prove the outputs-then-inputs split is exact in a few lines of NumPy. Split a SwiGLU MLP over 4 "GPUs", add the partial sums as an all-reduce would, and compare with the unsplit result:
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+d, d_ff, tp = 8, 32, 4                  # tiny stand-ins for Llama 70B's 8,192 and 28,672
+x  = rng.standard_normal((1, d))        # one token
+Wg = rng.standard_normal((d, d_ff))     # gate
+Wu = rng.standard_normal((d, d_ff))     # up
+Wd = rng.standard_normal((d_ff, d))     # down
+silu = lambda z: z / (1 + np.exp(-z))
+
+# One GPU
+full = (silu(x @ Wg) * (x @ Wu)) @ Wd
+
+# tp GPUs: gate/up split by COLUMNS, down split by ROWS
+s = d_ff // tp
+partials = []
+for g in range(tp):
+    cols = slice(g * s, (g + 1) * s)
+    h_g = silu(x @ Wg[:, cols]) * (x @ Wu[:, cols])   # local, no communication
+    partials.append(h_g @ Wd[cols, :])                 # partial sum z_g, shape (1, d)
+
+z = sum(partials)                                      # what the all-reduce computes
+print("partial shapes:", [p.shape for p in partials])
+print("max |split - full| =", np.abs(z - full).max())
+print("identical:", np.allclose(z, full))
+```
+
+Output:
+
+```text
+partial shapes: [(1, 8), (1, 8), (1, 8), (1, 8)]
+max |split - full| = 3.552713678800501e-15
+identical: True
+```
+
+The tiny difference is floating-point rounding from adding in a different order. In serving engines you set this with one flag, for example `--tensor-parallel-size 4` in vLLM.
+
+## Numbers to remember
+
+<NumbersTable
+  rows={[
+    { what: 'Llama 3.1 70B weights, BF16', value: `${PAR.weights70GB} GB`, sourceLabel: 'derived from config.json' },
+    { what: 'Weights per GPU at TP=4', value: `${PAR.perGpuTp4GB} GB`, sourceLabel: 'derived' },
+    { what: 'All-reduces per forward pass (80 layers)', value: String(PAR.allReduces), sourceLabel: '2 per layer' },
+    { what: 'H100 NVLink, per GPU', value: `900 GB/s total, ${PAR.nvlinkOneWay} GB/s each way`, source: 'https://developer.nvidia.com/blog/upgrading-multi-gpu-interconnectivity-with-the-third-generation-nvidia-nvswitch/', sourceLabel: 'NVIDIA' },
+    { what: 'Prefill 2,000 tokens, TP=4: communication vs compute', value: `${PAR.prefillCommMs} ms vs ${PAR.prefillComputeMs} ms`, sourceLabel: 'derived, ideal' },
+  ]}
+/>
+
+## Interview angle
+
+<Callout type="interview" title="You must serve Llama 3.1 70B on H100s. TP=2, TP=4, or TP=8?">
+Answer out loud before reading on.
+
+TP=2 fits the weights ({PAR.perGpuTp2GB} GB per GPU) but leaves little memory for the KV cache, so you serve few users. TP=4 halves the weights per GPU, leaves room for a much larger KV cache, and speeds up each token because each GPU reads less from memory. TP=8 speeds a single request further, but communication becomes a bigger share and you use twice the GPUs per replica. The usual answer: pick the smallest TP that leaves enough KV cache for your target batch and meets your latency target, then add replicas for throughput. Mentioning that the right answer depends on the SLO and the traffic, not just on whether it fits, is what interviewers look for.
+</Callout>
+
+## Check yourself
+
+<Quiz questions={quiz} />
+
+<ExplainBack
+  prompt="Explain tensor parallelism to a backend engineer: what is split, where the GPUs talk, and why it stays inside one server."
+  keyPoints={[
+    { label: 'Weight matrices are split across GPUs (outputs first, then inputs)', match: [['split', 'slice', 'shard'], ['matri', 'weight', 'column', 'row', 'output', 'input']] },
+    { label: 'GPUs combine partial results with an all-reduce, twice per layer', match: [['all-reduce', 'allreduce', 'all reduce', 'sum', 'combine'], ['layer']] },
+    { label: 'It needs very fast links (NVLink), so it stays in one server', match: [['nvlink', 'fast', 'bandwidth', 'link'], ['server', 'node', 'inside', 'within']] },
+  ]}
+/>
+
+## Go deeper
+
+<Sources
+  items={[
+    {
+      title: 'Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism',
+      url: 'https://arxiv.org/abs/1909.08053',
+      kind: 'paper',
+      why: 'The paper that introduced this split for transformer layers (it calls it column-parallel then row-parallel, writing Y = XA). Section 3 has the diagrams.',
+    },
+    {
+      title: 'Upgrading multi-GPU interconnectivity with the third-generation NVSwitch',
+      url: 'https://developer.nvidia.com/blog/upgrading-multi-gpu-interconnectivity-with-the-third-generation-nvidia-nvswitch/',
+      kind: 'blog',
+      why: 'How H100 GPUs are wired together, and where the 900 GB/s figure comes from.',
+    },
+  ]}
+/>

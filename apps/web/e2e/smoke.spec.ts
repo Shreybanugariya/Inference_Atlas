@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-const ROUTES = ['/', '/journey', '/review', '/glossary', '/inference', '/inference/memory-math', '/inference/nn-basics', '/inference/kv-cache', '/hardware', '/ddia', '/does-not-exist']
+const ROUTES = ['/', '/journey', '/review', '/glossary', '/inference', '/inference/memory-math', '/inference/primer', '/inference/nn-basics', '/inference/request-lifecycle', '/inference/parallelism', '/inference/logits-sampling', '/inference/generation-loop', '/inference/kv-cache', '/hardware', '/ddia', '/does-not-exist']
 
 for (const route of ROUTES) {
   test(`renders ${route} without console errors or horizontal overflow`, async ({ page }) => {
@@ -106,4 +106,78 @@ test('quiz answers feed the review queue', async ({ page }) => {
   // A first correct answer is due in 2 days, so nothing is due yet.
   await page.goto('/review')
   await expect(page.getByText('1 cards in rotation', { exact: false })).toBeVisible()
+})
+
+test('primer: twenty-eight concept cards, internal links use the router', async ({ page }) => {
+  await page.goto('/inference/primer')
+  await expect(page.locator('section[id]').filter({ has: page.locator('h3') })).toHaveCount(28)
+  await page.locator('#prefill-decode').getByRole('link', { name: /guided journey/ }).click()
+  await expect(page).toHaveURL(/\/journey$/)
+})
+
+test('parallelism: stepper reaches the all-reduce on NVLink', async ({ page }) => {
+  await page.goto('/inference/parallelism')
+  const player = page.getByRole('region', { name: /Tensor parallelism, one transformer layer/ })
+  for (let i = 0; i < 3; i++) await player.getByRole('button', { name: 'Next step' }).click()
+  await expect(player).toContainText('all-reduce')
+  await expect(page.getByText('160').first()).toBeVisible()
+})
+
+test('request lifecycle: turning prefix caching off raises TTFT', async ({ page }) => {
+  await page.goto('/inference/request-lifecycle')
+  const ttft = page.locator('dt', { hasText: 'TTFT' }).first().locator('..').locator('dd')
+  const before = await ttft.textContent()
+  await page.getByLabel('Prefix caching + KV-aware routing').uncheck()
+  await expect(ttft).not.toHaveText(before ?? '')
+})
+
+test('home shows the core path with you-are-here', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Core path: how LLMs work', { exact: false })).toBeVisible()
+  await expect(page.getByText('you are here')).toBeVisible()
+})
+
+test('memory-math: follow one token from the embedding to the LM head', async ({ page }) => {
+  await page.goto('/inference/memory-math')
+  await page.getByRole('button', { name: /^blue\s?3$/ }).click()
+  await expect(page.getByText('out[0] =').first()).toBeVisible()
+  const player = page.getByRole('region', { name: /Follow one token through/ })
+  await expect(player).toContainText('Embedding lookup')
+  for (let i = 0; i < 3; i++) await player.getByRole('button', { name: 'Next step' }).click()
+  await expect(player).toContainText('saved to KV cache')
+  await page.getByLabel('Model').first().selectOption('mistral-7b-v0.1')
+  await expect(player).toContainText('32,000')
+})
+
+test('logits-sampling: greedy always picks the top token; seeds repeat', async ({ page }) => {
+  await page.goto('/inference/logits-sampling')
+  await page.getByRole('button', { name: 'Greedy (T = 0)' }).click()
+  await page.getByRole('button', { name: 'Draw 100' }).click()
+  await expect(page.getByText('share of 100 draws')).toBeVisible()
+  await expect(page.locator('td', { hasText: '100.0%' }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Plain (T = 1)' }).click()
+  const draw = page.getByRole('button', { name: 'Draw a token' })
+  const line = page.getByText(/^r = /)
+  await draw.click()
+  const first = await line.textContent()
+  await page.getByRole('button', { name: 'Restart with seed' }).click()
+  await draw.click()
+  await expect(line).toHaveText(first ?? '')
+})
+
+test('generation-loop: a small context window cuts the answer off', async ({ page }) => {
+  await page.goto('/inference/generation-loop')
+  await expect(page.getByText('Finished normally')).toBeVisible()
+  await page.getByLabel(/Reasoning effort/).selectOption('high')
+  await page.getByLabel('Context window').selectOption('8192')
+  await expect(page.getByText('Ran out of context window')).toBeVisible()
+  await page.getByRole('button', { name: 'Play the request' }).click()
+  await expect(page.getByText('Thinking...')).toBeVisible()
+})
+
+test('side menu credits the author with LinkedIn and GitHub links', async ({ page, isMobile }) => {
+  await page.goto('/')
+  if (isMobile) await page.getByRole('button', { name: /menu/i }).first().click()
+  await expect(page.getByRole('link', { name: /on LinkedIn/ })).toHaveAttribute('href', 'https://in.linkedin.com/in/shrey-banugaria')
+  await expect(page.getByRole('link', { name: /Source code on GitHub/ })).toHaveAttribute('href', 'https://github.com/Shreybanugariya/Inference_Atlas')
 })

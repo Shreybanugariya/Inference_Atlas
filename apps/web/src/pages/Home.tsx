@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ALL_MODULES, TRACKS, moduleHref } from '@/content/curriculum'
 import { HeroArt, HeroArtCompact } from '@/components/ui/HeroArt'
+import { CorePath } from '@/components/ui/CorePath'
 import { progress, useProgress } from '@/lib/progress/store'
 import { cardStates, dueCards } from '@/lib/review'
 import { currentStreak, dayKey, heatmapDays, longestStreak } from '@/lib/progress/streak'
@@ -89,6 +90,8 @@ export function Home() {
           )}
         </section>}
       </div>
+
+      <CorePath />
 
       {!isNew && <section className="mt-4 flex flex-col gap-6 rounded-xl border border-slate-800 bg-slate-950/60 p-5 lg:flex-row lg:items-center">
         <div className="grid shrink-0 grid-cols-4 gap-4 lg:grid-cols-2 lg:gap-x-8">

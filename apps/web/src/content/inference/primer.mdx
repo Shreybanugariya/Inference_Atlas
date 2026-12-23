@@ -1,0 +1,568 @@
+import { ConceptCard } from '@/components/lesson/ConceptCard'
+import {
+  OpenWeightsViz,
+  QuantizationViz,
+  PrefillDecodeViz,
+  KvCacheViz,
+  PagedAttentionViz,
+  PrefixCachingViz,
+  SpeculativeViz,
+  TensorParallelViz,
+  ExpertParallelViz,
+  DisaggregatedViz,
+  KvRoutingViz,
+  GoodputViz,
+  TtftTpotViz,
+  MemoryBoundViz,
+  ContinuousBatchingViz,
+  ChunkedPrefillViz,
+  SamplingViz,
+  PipelineParallelViz,
+  ReplicasViz,
+} from '@/components/viz/primer/PrimerVisuals'
+import { quiz } from './primer.quiz'
+import { PR } from '@/engines/primer/lessonNumbers'
+
+## Why it matters
+
+Every talk, paper, and job description in inference engineering uses the same few dozen words. If they are fuzzy, every deeper lesson feels harder than it is. This page gives each one in plain language first: one sentence, one everyday picture, often a diagram, and a real number where one helps. It ends by putting them all on one path, and with how Claude, GPT, and Gemini expose the same ideas. Depth comes later, in the linked lessons.
+
+You do not need to remember everything here. Read it once, take the quiz at the end, and the review deck will bring the terms back over the next few weeks.
+
+## The restaurant
+
+One picture runs through the whole page. An LLM server is a **restaurant kitchen**:
+
+| In the kitchen | In inference |
+|---|---|
+| The recipe book | The model's **weights** (learned numbers) |
+| The chef and the stove | The **GPU**, which does the math |
+| The pantry next to the stove | **GPU memory (HBM)**, where weights live |
+| An order | A **prompt** from a user |
+| Each bite of the dish | One **token** of the answer |
+| How fast tables get served | **Latency** and **throughput** |
+
+<Callout type="simplified" title="Where the picture breaks">
+Analogies help you hold an idea, not compute with it. Real numbers come from the engines behind each lesson, and every card below gives one. When the picture and the number disagree, trust the number.
+</Callout>
+
+### Five words you need first
+
+- A **token** is a piece of text, usually part of a word. Models read and write tokens, not letters. <Term id="token">More</Term>
+- **Weights** (or <Term id="parameters">parameters</Term>) are the learned numbers inside the model. "8B" means about 8 billion of them.
+- **Inference** is using a trained model to answer. **Training** is how the weights were learned. This site is mostly about inference. ([What a neural network actually is](/inference/nn-basics) explains both.)
+- **GPU memory** (<Term id="hbm">HBM</Term>) is where the weights must sit while the GPU works. It is fast but limited: 80 GB on an H100, 141 GB on an H200.
+- **Batching** means serving many users in the same pass, so each read of the weights does work for all of them. <Term id="batch">More</Term>
+
+## Part 1: The model itself
+
+<ConceptCard
+  id="open-weights"
+  n={1}
+  term="Open weights"
+  oneLiner="A model whose weights are published, so you can download it and run it on your own hardware. Llama, Qwen, Mistral, and DeepSeek are examples; GPT and Claude are not."
+  analogy="The restaurant publishes its recipe book. Anyone can cook the dishes in their own kitchen, instead of only ordering from the restaurant (an API)."
+  why="Only with open weights do you control the serving stack: which GPU, which quantization, which engine. That is the job of an inference engineer. Licenses differ, and open weights is not the same as open source: training data and code usually stay private."
+  deeper={[
+    { href: '/inference/model-loading', label: 'Model formats and loading' },
+    { href: '/inference/local-inference', label: 'Local inference' },
+  ]}
+>
+  <OpenWeightsViz />
+</ConceptCard>
+
+
+<ConceptCard
+  id="mixture-of-experts"
+  n={2}
+  term="Mixture of Experts (MoE)"
+  oneLiner="Instead of one big MLP in every layer, the model has many smaller expert MLPs plus a router that sends each token to only a few of them. So a model has total parameters (all experts, which must sit in memory) and far fewer active parameters (what one token actually uses)."
+  analogy="A hospital with many specialists. Triage sends each patient to the two who are needed; the others still have to be on staff."
+  why="OpenAI's open-weight gpt-oss-120b has 117B parameters in total but only 5.1B active per token, and its model card says it runs on a single 80 GB GPU (its expert weights are stored in a 4-bit format). Compute per token is like a small model; memory is like a big one."
+  deeper={[
+    { href: '/inference/mlp-moe', label: 'MLP and Mixture of Experts' },
+    { href: '/inference/moe-inference', label: 'Serving MoE models' },
+  ]}
+/>
+
+<ConceptCard
+  id="quantization"
+  n={3}
+  term="Quantization"
+  oneLiner="Storing the weights with fewer bits per number, for example 4 bits instead of 16. The model gets smaller and faster to read, with a small loss of accuracy."
+  analogy="Rewriting the recipe book in shorthand. It fits on a smaller shelf and the chef reads it faster, but a few fine details get rounded off."
+  why={`Llama 3.1 8B needs ${PR.bf16GB} GB in BF16 and ${PR.int4GB} GB in INT4: the difference between needing a data-center GPU and fitting on a gaming card. It does not shrink the KV cache (card 7).`}
+  deeper={[
+    { href: '/inference/memory-math', label: 'How much GPU memory does an LLM need?' },
+    { href: '/inference/weight-quantization', label: 'Weight quantization' },
+  ]}
+>
+  <QuantizationViz />
+</ConceptCard>
+
+<ConceptCard
+  id="context-window"
+  n={4}
+  term="Context window"
+  oneLiner="The maximum number of tokens the model can look at in one request: the whole prompt plus the answer so far. Everything outside it is invisible to the model."
+  analogy="How long an order slip the chef can keep on the counter. A longer slip holds more of the conversation, but takes more counter space."
+  why="Every token inside the window needs its own KV cache entry, so longer context means more memory per user and a longer prefill. Long-context support is as much a serving problem as a model problem."
+  deeper={[
+    { href: '/inference/long-context', label: 'Long-context inference' },
+  ]}
+/>
+
+## Part 2: Answering one request
+
+<ConceptCard
+  id="prefill-decode"
+  n={5}
+  term="Prefill vs decode"
+  oneLiner="Every request has two phases. Prefill reads your whole prompt in one big pass. Decode then writes the answer one token at a time, one pass per token."
+  analogy="Prefill is the chef reading the entire order at once. Decode is plating the dish one bite at a time, and every bite needs a trip to the pantry for the whole recipe book."
+  why={`Prefill decides how long you wait for the first word (time to first token): about ${PR.prefill2kMs} ms for a 2,000-token prompt on an ${PR.gpuName}, at best. Decode decides how fast the rest streams: about ${PR.decodeMs} ms per token, roughly ${PR.decodeTokPerSec} tokens per second for one user. Prefill is limited by math speed, decode by memory speed.`}
+  deeper={[
+    { href: '/journey', label: 'Watch both in the guided journey' },
+    { href: '/inference/prefill', label: 'Prefill' },
+    { href: '/inference/decode', label: 'Decode' },
+  ]}
+>
+  <PrefillDecodeViz />
+</ConceptCard>
+
+
+<ConceptCard
+  id="ttft-tpot"
+  n={6}
+  term="TTFT and TPOT"
+  oneLiner="Time to first token (TTFT) is how long you wait before the first word appears. Time per output token (TPOT) is the gap between each later word. Together they are how users feel latency."
+  analogy="TTFT is how long until the first bite arrives at the table. TPOT is the pause between bites after that."
+  why={`TTFT is mostly queue wait plus prefill; TPOT is decode. On an ${PR.gpuName}, Llama 3.1 8B gives an ideal TPOT of about ${PR.decodeMs} ms, roughly ${PR.decodeTokPerSec} tokens per second for one user. Serving targets (SLOs) are written in these two numbers.`}
+  deeper={[
+    { href: '/inference/latency-metrics', label: 'Latency and throughput metrics' },
+  ]}
+>
+  <TtftTpotViz />
+</ConceptCard>
+
+<ConceptCard
+  id="kv-cache"
+  n={7}
+  term="KV cache"
+  oneLiner="While generating, every layer keeps two vectors (a key and a value) for every token seen so far, so the next token can look back without recomputing them. That memory is the KV cache."
+  analogy="The chef's notes on each table's order so far. Without them, the chef would reread the whole order before every bite. The notes grow with every bite and with every table seated."
+  why={`For Llama 3.1 8B it is ${PR.kvPerTokenKiB} KiB per token. Thirty-two users with 8,000-token chats need ${PR.kv32x8kGB} GB of KV cache, more than twice the model's ${PR.bf16GB} GB of weights. Long prompts and many users fill GPU memory even when the weights are quantized.`}
+  deeper={[
+    { href: '/inference/memory-math', label: 'Size it yourself' },
+    { href: '/inference/kv-cache', label: 'How the KV cache works' },
+  ]}
+>
+  <KvCacheViz />
+</ConceptCard>
+
+<ConceptCard
+  id="memory-bound"
+  n={8}
+  term="Memory-bound vs compute-bound"
+  oneLiner="A step is compute-bound when the GPU's math units are the bottleneck, and memory-bound when they sit waiting for data to arrive from memory. Which one you are depends on how many calculations you do per byte you read."
+  analogy="A chef who can chop hundreds of onions a second, but the runner brings them from the pantry one at a time. The chef's speed does not matter; the runner's does."
+  why={`A batch-1 decode step does about ${PR.decodeIntensity} calculations per byte read, while an ${PR.gpuName} needs about ${PR.ridge} per byte to keep its math units busy. So decode is memory-bound: faster memory, not more FLOPS, makes it faster. Prefill and batching raise the ratio.`}
+  deeper={[
+    { href: '/inference/roofline', label: 'Arithmetic intensity and the roofline' },
+  ]}
+>
+  <MemoryBoundViz />
+</ConceptCard>
+
+<ConceptCard
+  id="sampling"
+  n={9}
+  term="Sampling and temperature"
+  oneLiner="For every step, the model scores every token in its vocabulary. Sampling turns the scores into probabilities and picks one. Temperature controls how adventurous the pick is: low temperature almost always takes the top choice, high temperature spreads the chances out."
+  analogy="The chef has a list of plausible next bites, ranked. Low temperature always serves the favourite; high temperature sometimes surprises you."
+  why="It is why the same prompt can give different answers. It changes quality and variety, not speed. Constrained decoding (forcing valid JSON, for example) works at this same step, by blocking tokens that would break the format."
+  deeper={[
+    { href: '/inference/logits-sampling', label: 'Logits and sampling' },
+    { href: '/inference/structured-output', label: 'Structured output' },
+  ]}
+>
+  <SamplingViz />
+</ConceptCard>
+
+## Part 3: Serving many users on one GPU
+
+
+<ConceptCard
+  id="continuous-batching"
+  n={10}
+  term="Batching and continuous batching"
+  oneLiner="Batching serves many users in the same forward pass, so each read of the weights from memory does work for all of them. Continuous batching lets requests join and leave that batch at every step, instead of waiting for the whole batch to finish."
+  analogy="A conveyor belt where new orders hop on at any moment and finished ones hop off, instead of a kitchen that waits for every table in a round to finish before starting the next round."
+  why={`One user on an ${PR.gpuName} gets about ${PR.decodeTokPerSec} tokens per second from Llama 3.1 8B. Thirty-two users decoding together get about ${PR.batch32TokPerSec.toLocaleString('en-US')} tokens per second in total, because one weight read now serves 32 tokens. This is the single biggest reason serving is affordable.`}
+  deeper={[
+    { href: '/inference/continuous-batching', label: 'Static vs continuous batching' },
+  ]}
+>
+  <ContinuousBatchingViz />
+</ConceptCard>
+
+<ConceptCard
+  id="paged-attention"
+  n={11}
+  term="PagedAttention"
+  oneLiner="Storing the KV cache in small fixed-size pages, allocated as a conversation grows, instead of reserving one big block per request up front. Introduced by vLLM."
+  analogy="Writing each table's notes on index cards taken from a shared box, instead of reserving a whole notebook per table that mostly stays blank."
+  why="Reserving for the maximum length wastes most of the memory, which means fewer users per GPU. Pages remove that waste, so more requests fit in one batch, and pages can be shared between requests (prefix caching, card 12)."
+  deeper={[{ href: '/inference/paged-attention', label: 'PagedAttention' }]}
+>
+  <PagedAttentionViz />
+</ConceptCard>
+
+<ConceptCard
+  id="prefix-caching"
+  n={12}
+  term="Prefix caching"
+  oneLiner="When many requests start with the same text (a system prompt, a shared document, earlier turns of a chat), keep its KV cache and reuse it instead of prefilling it again."
+  analogy="Every order starts with the same paragraph of house rules. The chef keeps notes on it once and only reads the new part of each order."
+  why="It cuts time to first token and GPU work for chatbots, agents, and RAG, where a long shared prefix is normal. API providers charge less for cached input tokens for exactly this reason."
+  deeper={[{ href: '/inference/prefix-caching', label: 'Prefix caching' }]}
+>
+  <PrefixCachingViz />
+</ConceptCard>
+
+<ConceptCard
+  id="chunked-prefill"
+  n={13}
+  term="Chunked prefill"
+  oneLiner="Splitting a long prompt's prefill into chunks and running each chunk alongside other users' decode steps, instead of one giant prefill that pauses everyone."
+  analogy="A huge new order is read a page at a time between other tables' bites, so nobody's meal stops while one table orders a banquet."
+  why="Without it, a 50-page document arriving makes every other user's stream freeze until its prefill finishes. Chunking keeps streams smooth at the cost of a slightly later first token for the long request. It is the single-pool alternative to disaggregated serving."
+  deeper={[
+    { href: '/inference/scheduling-chunked-prefill', label: 'Scheduling and chunked prefill' },
+  ]}
+>
+  <ChunkedPrefillViz />
+</ConceptCard>
+
+<ConceptCard
+  id="flash-attention"
+  n={14}
+  term="FlashAttention"
+  oneLiner="A way of computing attention in small tiles inside the GPU's fast on-chip memory, so the big table of attention scores is never written out to GPU memory. Same result, much less memory traffic."
+  analogy="Comparing notes on the cutting board instead of walking to the pantry to file every intermediate scribble."
+  why="The attention score table grows with the square of the context length; writing it out would make long prompts slow and memory-hungry. Almost every modern serving engine uses FlashAttention or a close relative."
+  deeper={[
+    { href: '/inference/flash-attention', label: 'FlashAttention' },
+  ]}
+/>
+
+<ConceptCard
+  id="speculative-decoding"
+  n={15}
+  term="Speculative decoding"
+  oneLiner="A small, fast model guesses the next few tokens. The big model checks all the guesses in one pass, keeps the ones it agrees with, and fixes the first wrong one. The output is the same as the big model alone."
+  analogy="A junior cook plates the next five bites in advance. The head chef inspects all five at a glance, keeps the good ones, and redoes the first bad one."
+  why="Decode is slow because each pass does very little math for a lot of memory reading. Checking five guesses costs about the same as making one token, so when most guesses are right you get several tokens per pass."
+  deeper={[{ href: '/inference/speculative-decoding', label: 'Speculative decoding' }]}
+>
+  <SpeculativeViz />
+</ConceptCard>
+
+<ConceptCard
+  id="multi-lora"
+  n={16}
+  term="Serving many LoRA adapters"
+  oneLiner="A LoRA adapter is a small add-on that customizes a base model (for one customer, task, or style) without changing the base weights. Multi-LoRA serving keeps one base model in memory and swaps tiny adapters per request, even within the same batch."
+  analogy="One kitchen and one recipe book, plus a stack of small cards with each customer's house tweaks, clipped on per order."
+  why="Hundreds of fine-tuned variants can share a few GPUs instead of each needing its own copy of the base model. It is how fine-tuning platforms serve many customers cheaply."
+  deeper={[
+    { href: '/inference/multi-lora-serving', label: 'Serving many LoRA adapters' },
+    { href: '/finetune/lora-qlora', label: 'LoRA and QLoRA' },
+  ]}
+/>
+
+## Part 4: When one GPU is not enough
+
+<ConceptCard
+  id="tensor-parallelism"
+  n={17}
+  term="Tensor parallelism"
+  oneLiner="Splitting every weight matrix across several GPUs, so each GPU holds and computes a slice of every layer. After each layer they combine their partial results."
+  analogy="One enormous dish cooked by four chefs at once: each prepares a quarter of every step, and they must meet and combine after every step before moving on."
+  why="It is how a model too big for one GPU (Llama 3.1 70B needs about 141 GB in BF16) gets served. Because GPUs talk after every layer, it needs very fast links between them, which is why NVLink exists."
+  deeper={[
+    { href: '/inference/parallelism', label: 'Parallelism strategies' },
+    { href: '/hardware/nvlink-nvswitch', label: 'NVLink and NVSwitch' },
+  ]}
+>
+  <TensorParallelViz />
+</ConceptCard>
+
+<ConceptCard
+  id="pipeline-parallelism"
+  n={18}
+  term="Pipeline parallelism"
+  oneLiner="Giving each GPU a consecutive block of layers (GPU 0 runs layers 1 to 20, GPU 1 layers 21 to 40, and so on). Activations flow from one GPU to the next like an assembly line."
+  analogy="An assembly line of chefs: each does a fixed set of steps for every dish, then passes the tray along."
+  why="GPUs only hand over activations at the boundaries, so it works across servers with slower links. The cost is throughput, not latency: unless enough requests are in flight, stages sit idle waiting for work (pipeline bubbles)."
+  deeper={[
+    { href: '/inference/parallelism', label: 'Splitting a model across GPUs' },
+  ]}
+>
+  <PipelineParallelViz />
+</ConceptCard>
+
+<ConceptCard
+  id="expert-parallelism"
+  n={19}
+  term="Expert parallelism"
+  oneLiner="Mixture-of-experts models replace one big MLP with many smaller expert MLPs, and a router sends each token to just a few. Expert parallelism puts different experts on different GPUs."
+  analogy="Specialist stations: grill, pastry, sauces, each in its own corner. Every item on an order is carried to the two stations it needs, then brought back."
+  why="Models like DeepSeek-V3 have hundreds of experts, far too many for one GPU. Spreading them out works, but tokens now travel between GPUs in every MoE layer, and a popular expert can become a bottleneck."
+  deeper={[
+    { href: '/inference/mlp-moe', label: 'MLP and Mixture of Experts' },
+    { href: '/inference/moe-inference', label: 'Serving MoE models' },
+  ]}
+>
+  <ExpertParallelViz />
+</ConceptCard>
+
+<ConceptCard
+  id="replicas"
+  n={20}
+  term="Replicas (data parallelism)"
+  oneLiner="Running several full copies of the model, each serving different users. Copies never talk to each other during inference."
+  analogy="Opening more identical kitchens. The host seats each party wherever there is room."
+  why="Once a model fits, adding replicas is the simplest way to serve more users. The router in front of them decides which replica gets each request, which is where KV-aware routing (below) comes in."
+  deeper={[
+    { href: '/inference/parallelism', label: 'Splitting a model across GPUs' },
+  ]}
+>
+  <ReplicasViz />
+</ConceptCard>
+
+## Part 5: Running a fleet of servers
+
+<ConceptCard
+  id="disaggregated-serving"
+  n={21}
+  term="Disaggregated serving"
+  oneLiner="Running prefill and decode on separate groups of GPUs. A request is prefilled on one pool, then its KV cache is sent to another pool that generates the answer."
+  analogy="Separate stations for reading orders and for cooking, with the order notes passed from one to the other. A huge new order no longer stalls dishes already on the stove."
+  why="Prefill needs raw compute and decode needs memory bandwidth. On shared GPUs a long prefill pauses everyone's decode and makes streaming stutter. Splitting them lets each pool be sized and tuned for its own job."
+  deeper={[{ href: '/inference/disaggregated-serving', label: 'Disaggregated serving' }]}
+>
+  <DisaggregatedViz />
+</ConceptCard>
+
+<ConceptCard
+  id="kv-aware-routing"
+  n={22}
+  term="KV-aware routing"
+  oneLiner="With many copies (replicas) of a model, the load balancer sends each request to the replica that already holds its cached prefix, instead of picking at random or round-robin."
+  analogy="The host seats a returning party at the table whose chef still has their notes, so nobody has to read the order from scratch."
+  why="Prefix caching only helps if the request lands where the cache is. Cache-aware routing turns cache hits from luck into policy. Open-source projects such as llm-d and NVIDIA Dynamo build it in."
+  deeper={[{ href: '/inference/kv-aware-routing', label: 'Routing across replicas' }]}
+>
+  <KvRoutingViz />
+</ConceptCard>
+
+
+<ConceptCard
+  id="autoscaling"
+  n={23}
+  term="Autoscaling and cold starts"
+  oneLiner="Adding replicas when traffic rises and removing them when it falls. A new replica is useless until it has loaded tens of gigabytes of weights from storage into GPU memory and warmed up: that delay is the cold start."
+  analogy="Calling in extra kitchen staff for the dinner rush. They cannot cook until they have arrived, washed up, and read the recipe book."
+  why="Cold starts decide how fast you can react to spikes, so fast model loading matters. LLM servers also scale on queue length or KV cache usage rather than CPU load, because the GPU is the bottleneck."
+  deeper={[
+    { href: '/inference/slos-capacity', label: 'SLOs and capacity planning' },
+    { href: '/inference/model-loading', label: 'Model formats and fast loading' },
+  ]}
+/>
+
+<ConceptCard
+  id="goodput"
+  n={24}
+  term="Goodput"
+  oneLiner="The number of requests per second that meet every latency target, such as time to first token and time per output token. Requests that come back too late do not count."
+  analogy="Counting only the dishes that reached the table within the promised time. Cooking faster overall means nothing if half the tables wait too long."
+  why="Raw throughput rewards huge batches that make every user wait. Goodput is what users feel and what you should optimize and plan capacity for. It is the yardstick used to justify disaggregated serving."
+  deeper={[
+    { href: '/inference/latency-metrics', label: 'Latency and throughput metrics' },
+    { href: '/inference/slos-capacity', label: 'SLOs and capacity planning' },
+  ]}
+>
+  <GoodputViz />
+</ConceptCard>
+
+## Part 6: What you see in Claude, GPT, and Gemini
+
+<ConceptCard
+  id="closed-vs-open"
+  n={25}
+  term="Closed models vs open weights"
+  oneLiner="Claude, GPT, and Gemini are closed models: their weights, architecture, size, and serving setup are not published, and you reach them only through an API. Open-weight models (Llama, Qwen, Mistral, DeepSeek, OpenAI's gpt-oss, Google's Gemma) can be downloaded and served yourself."
+  analogy="Eating at a famous restaurant: you see the menu, the prices, and how fast food arrives, but not the kitchen."
+  why="Anything you read claiming exact sizes or GPU counts for closed models is a guess. What you can study is what their APIs expose: caching, batching, streaming, and how input and output are priced. All of it maps onto the ideas above, and you can practise every technique on open-weight models."
+  deeper={[
+    { href: '/inference/serving-engines', label: 'Serving engines compared' },
+  ]}
+/>
+
+<ConceptCard
+  id="prompt-caching"
+  n={26}
+  term="Prompt caching (in the APIs)"
+  oneLiner="The API name for prefix caching. If a request starts with the same content as a recent one, the provider reuses the cached work and charges less for those input tokens."
+  analogy="A regular who always starts with the same long order: the kitchen keeps those notes and charges less for the part it did not have to read again."
+  why="Anthropic caches the prefix in the order tools, then system, then messages, keeps it for 5 minutes by default (refreshed on each use, or 1 hour as an option), and bills cache reads at a tenth of the normal input price by default. OpenAI caches automatically and routes requests by a hash of the prompt's beginning, because caches live on individual machines: KV-aware routing in production. Gemini caches implicitly on newer models once a prompt is a few thousand tokens. All three reward putting large, unchanging content first. (Checked against each provider's docs in December 2026; prices and limits change.)"
+  deeper={[
+    { href: '/inference/prefix-caching', label: 'Prefix caching' },
+    { href: '/inference/request-lifecycle', label: 'The life of a request' },
+  ]}
+/>
+
+<ConceptCard
+  id="batch-api"
+  n={27}
+  term="Batch APIs"
+  oneLiner="Sending many requests at once with no need for a fast answer. The provider runs them when it has spare capacity, in huge batches, and returns results later."
+  analogy="Ordering the catering for tomorrow instead of a table for now: the kitchen fits it in between rushes and charges less."
+  why="No latency target means the provider can run very large batches and fill idle GPUs, so it costs less. Anthropic's Message Batches API charges 50% of standard prices; most batches finish within an hour, and results are available within 24 hours. The same economics apply when you run offline jobs on your own GPUs."
+  deeper={[
+    { href: '/inference/offline-batch-inference', label: 'Offline and batch inference' },
+  ]}
+/>
+
+<ConceptCard
+  id="reasoning-tokens"
+  n={28}
+  term="Reasoning (thinking) tokens"
+  oneLiner="Reasoning models write out a chain of intermediate thinking tokens before the final answer. Each thinking token is produced by decode, exactly like an answer token."
+  analogy="A chef who talks through every step aloud before plating. The dish may be better, but every sentence takes time."
+  why="Thousands of thinking tokens mean thousands of extra decode passes: longer waits, a bigger KV cache, and more cost. That is why reasoning models expose effort or thinking-budget settings, and why decode speed matters even more for them."
+  deeper={[
+    { href: '/inference/reasoning-models', label: 'Serving reasoning models' },
+  ]}
+/>
+
+## Putting it all together
+
+Here is where each idea lives when you send a message in a chat that already has 12 turns:
+
+```text
+Browser: [system rules + turns 1..12 + new question]
+   |
+   v
+API server: chat template, tokenize, queue ............ tokens, context window
+   |
+   v
+KV-aware router: replica that likely has this chat cached .. replicas, KV-aware routing, prompt caching
+   |
+   v
+Prefill pool: reads the new part of the prompt ......... prefill, prefix caching, PagedAttention,
+   |   first token comes out here (TTFT)                  chunked prefill, FlashAttention,
+   |                                                      tensor / pipeline / expert parallelism,
+   |                                                      quantization, MoE
+   v   KV cache copied to the decode pool ............... disaggregated serving
+Decode pool: one token per pass, many users at once ..... decode, KV cache, continuous batching,
+   |                                                      memory-bound, speculative decoding,
+   |                                                      sampling, multi-LoRA, reasoning tokens
+   v
+Detokenize and stream to your screen .................. TTFT and TPOT
+   .
+   . measured afterwards
+   v
+Goodput: requests per second that met both targets .... goodput, autoscaling, batch APIs (no target)
+```
+
+See it run, with numbers you can change, in [The life of a request in a production stack](/inference/request-lifecycle). See one GPU's view of the same request in the [guided journey](/journey).
+
+## Everything on one screen
+
+| Term | In one line |
+|---|---|
+| Open weights | Downloadable model; you run it |
+| Mixture of Experts | Many expert MLPs, few used per token: big memory, small compute |
+| Quantization | Fewer bits per weight: smaller, faster, slightly less accurate |
+| Context window | Most tokens the model can see at once |
+| Prefill | Read the whole prompt in one pass |
+| Decode | One token per pass |
+| TTFT and TPOT | Wait for the first word; gap between later words |
+| KV cache | Saved keys and values of past tokens; grows with length and users |
+| Memory-bound | Math waits for memory; decode lives here |
+| Sampling | Pick the next token from the scores; temperature sets how adventurous |
+| Continuous batching | Many users per pass; join and leave every step |
+| PagedAttention | KV cache in small pages, no reserved waste |
+| Prefix caching | Reuse the KV cache of shared beginnings |
+| Chunked prefill | Long prompts in pieces so streams do not stall |
+| FlashAttention | Attention in on-chip tiles; less memory traffic |
+| Speculative decoding | Small model guesses, big model checks many at once |
+| Multi-LoRA | One base model, many small adapters |
+| Tensor parallelism | Every matrix split across GPUs; talk after every layer |
+| Pipeline parallelism | Layers split into stages; assembly line |
+| Expert parallelism | Different experts on different GPUs |
+| Replicas | Full copies for more users |
+| Disaggregated serving | Separate GPU pools for prefill and decode |
+| KV-aware routing | Send requests where their cache already is |
+| Autoscaling, cold start | Add replicas with load; new ones must load weights first |
+| Goodput | Requests per second that meet the latency targets |
+| Closed vs open | API-only models vs downloadable weights |
+| Prompt caching | Prefix caching, priced in the API |
+| Batch APIs | No latency target, lower price |
+| Reasoning tokens | Thinking out loud costs decode time |
+
+## Interview angle
+
+<Callout type="interview" title="Our chatbot's first word takes 3 seconds, but then the text streams fast. What would you look at?">
+Answer out loud before reading on.
+
+Slow first token with fast streaming points at what happens before the first visible token, not at decode speed: queueing, prefill, or, with a reasoning model, hidden reasoning tokens. Check how long prompts are and whether they share a system prompt (prefix caching would skip most of the prefill), whether requests wait in a queue behind long prefills (chunked prefill or disaggregated serving), and whether the router spreads repeat users across replicas (KV-aware routing). Report it as goodput against a TTFT target, not as average throughput.
+</Callout>
+
+## Check yourself
+
+<Quiz questions={quiz} />
+
+<ExplainBack
+  prompt="Pick three of the 28 ideas and explain them to a backend engineer who has never served a model."
+  keyPoints={[
+    { label: 'Prefill reads the prompt in one pass; decode makes one token per pass', match: [['prefill'], ['decode']] },
+    { label: 'The KV cache stores keys and values of past tokens and grows', match: [['kv', 'cache'], ['token', 'grow', 'memory']] },
+    { label: 'Splitting a model across GPUs (tensor or expert parallelism)', match: [['parallel'], ['gpu']] },
+  ]}
+/>
+
+## Go deeper
+
+Next, see all of this move: the [guided journey](/journey) animates prefill, decode, and the KV cache on a real GPU. Then continue with [What a neural network actually is](/inference/nn-basics).
+
+<Sources
+  items={[
+    {
+      title: 'Efficient Memory Management for Large Language Model Serving with PagedAttention',
+      url: 'https://arxiv.org/abs/2309.06180',
+      kind: 'paper',
+      why: 'The vLLM paper behind the PagedAttention and prefix caching cards (11 and 12). The introduction explains the KV cache waste problem clearly.',
+    },
+    {
+      title: 'Fast Inference from Transformers via Speculative Decoding',
+      url: 'https://arxiv.org/abs/2211.17192',
+      kind: 'paper',
+      why: 'The original speculative decoding paper (card 15): same output distribution, 2 to 3x faster on T5-XXL.',
+    },
+    {
+      title: 'DistServe: Disaggregating Prefill and Decoding for Goodput-optimized LLM Serving',
+      url: 'https://arxiv.org/abs/2401.09670',
+      kind: 'paper',
+      why: 'The disaggregated serving and goodput cards (21 and 24) together: why splitting prefill and decode raises the rate of requests served within latency targets.',
+    },
+    {
+      title: 'Transformer Inference Arithmetic (kipply)',
+      url: 'https://kipp.ly/transformer-inference-arithmetic/',
+      kind: 'blog',
+      why: 'The back-of-envelope math behind the quantization and KV cache cards (3 and 7), once the words feel familiar.',
+    },
+  ]}
+/>

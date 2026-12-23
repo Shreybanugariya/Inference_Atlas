@@ -31,7 +31,7 @@ A weight says how much an input matters and in which direction. A big positive w
 
 ### 2. A layer is a matrix multiply
 
-Put many neurons side by side, all reading the same inputs. Each neuron's weights form one row of a matrix $W$, and the whole layer is:
+Put many neurons side by side, all reading the same inputs. Each neuron's weights form one row of a matrix $W$, so $W$ has one row per output and one column per input: shape **[out, in]**. That is exactly how PyTorch and Hugging Face store a layer's weights, and the order this site uses everywhere. The whole layer is:
 
 $$
 \mathbf{y} = W \mathbf{x} + \mathbf{b}
@@ -90,14 +90,14 @@ Serving a model runs the forward pass with frozen weights. No loss, no gradients
 
 ### 5. Where the neural network sits inside an LLM
 
-Every part of the prompt-to-output journey that uses learned weights is this same machinery, at a much larger size. For Llama 3.1 8B:
+Every part of the prompt-to-output journey that uses learned weights is this same machinery, at a much larger size. For Llama 3.1 8B, with shapes in [out, in] order and the names you will see in the checkpoint:
 
 | Part | What it is | Shapes |
 |---|---|---|
-| Embedding | A learned table; using it is a row lookup (a one-hot vector times the matrix) | <ShapeTag name="embed" shape={[128256, NN.hidden]} concept="weights" /> |
-| Attention projections | Four layers per block: $W_q, W_k, W_v, W_o$ | <ShapeTag name="W_q" shape={[NN.hidden, NN.hidden]} concept="weights" /> |
-| MLP | Three layers per block with SiLU between: gate, up, down | <ShapeTag name="W_up" shape={[NN.hidden, NN.ffn]} concept="weights" /> |
-| LM head | One final layer: vector to one score per vocabulary entry | <ShapeTag name="lm_head" shape={[NN.hidden, 128256]} concept="weights" /> |
+| Embedding | A learned table, one row per token; using it is a row lookup | <ShapeTag name="embed_tokens" shape={[128256, NN.hidden]} concept="weights" /> |
+| Attention projections | Four layers per block: query, key, value and output (`q_proj` shown; `k_proj` and `v_proj` are [1,024, 4,096]) | <ShapeTag name="q_proj" shape={[NN.hidden, NN.hidden]} concept="weights" /> |
+| MLP (SwiGLU) | Three matrices per block, not in a straight line: `gate_proj` and `up_proj` both read the same input side by side, SiLU(gate) is multiplied number by number with up, and `down_proj` reads that product | <ShapeTag name="up_proj" shape={[NN.ffn, NN.hidden]} concept="weights" /> |
+| LM head | One final layer: vector to one score per vocabulary entry | <ShapeTag name="lm_head" shape={[128256, NN.hidden]} concept="weights" /> |
 
 Repeated over {NN.layers} blocks, that is {NN.matricesPerToken} weight matrices per token. The MLPs alone hold {Math.round(NN.mlpShare * 100)}% of the parameters. During inference, a token's vector is multiplied through all of them, every time.
 
@@ -154,14 +154,14 @@ dW2: [-0.36 -1.2 ]  dW1: [[-1.2, -2.4], [0.6, 1.2]]
 after one step: y = 0.93352  loss = 0.00221
 ```
 
-[Open this as a notebook in Colab](https://colab.research.google.com/github/Shreybanugariya/Learn_Inference_Engineering/blob/main/notebooks/inference_nn_basics.ipynb) (no GPU needed). Frameworks like PyTorch do the backward pass for you (autograd), but it is exactly this chain rule.
+[Open this as a notebook in Colab](https://colab.research.google.com/github/Shreybanugariya/Inference_Atlas/blob/main/notebooks/inference_nn_basics.ipynb) (no GPU needed). Frameworks like PyTorch do the backward pass for you (autograd), but it is exactly this chain rule.
 
 ## Numbers to remember
 
 <NumbersTable
   rows={[
     { what: 'Weight matrices a token passes through, Llama 3.1 8B', value: String(NN.matricesPerToken), sourceLabel: 'derived from config.json' },
-    { what: 'Weights in one MLP up-projection (4,096 x 14,336)', value: NN.upProjWeights.toLocaleString('en-US'), sourceLabel: 'derived' },
+    { what: 'Weights in one MLP up-projection, up_proj [14,336, 4,096]', value: NN.upProjWeights.toLocaleString('en-US'), sourceLabel: 'derived' },
     { what: 'Share of parameters in the MLPs, Llama 3.1 8B', value: `${Math.round(NN.mlpShare * 100)}%`, sourceLabel: 'derived' },
     { what: 'Forward-pass FLOPs per token', value: 'about 2 per matmul parameter', sourceLabel: 'one multiply + one add per weight' },
     { what: 'Activation in Llama models', value: 'SiLU (inside SwiGLU)', source: 'https://huggingface.co/unsloth/Meta-Llama-3.1-8B/blob/main/config.json', sourceLabel: 'config.json: hidden_act' },
@@ -173,7 +173,7 @@ after one step: y = 0.93352  loss = 0.00221
 <Callout type="interview" title="Explain what happens, computationally, when a model processes one token">
 Answer out loud before reading on.
 
-The token ID selects a row of the embedding matrix. That vector is multiplied through each block's weight matrices: four attention projections, attention itself mixing in earlier tokens, then three MLP matrices with a SiLU in between, with residual adds and norms around them. After the last block, the LM head turns the vector into one score per vocabulary entry. Nearly all of the work is matrix multiplies against weights that must be read from GPU memory, about 2 FLOPs per weight per token. Mentioning that last point shows you understand why inference is a hardware problem.
+The token ID selects a row of the embedding matrix. That vector is multiplied through each block's weight matrices: four attention projections, attention itself mixing in earlier tokens, then the MLP, where two matrices (gate and up) read the same input in parallel, their outputs are multiplied after a SiLU on the gate, and a third matrix (down) projects back, with residual adds and norms around them. After the last block, the LM head turns the vector into one score per vocabulary entry. Nearly all of the work is matrix multiplies against weights that must be read from GPU memory, about 2 FLOPs per weight per token. Mentioning that last point shows you understand why inference is a hardware problem.
 </Callout>
 
 ## Check yourself

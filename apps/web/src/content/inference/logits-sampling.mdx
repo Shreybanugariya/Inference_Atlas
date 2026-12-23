@@ -1,0 +1,215 @@
+import { SamplingLab } from '@/components/viz/sampling/SamplingLab'
+import { SoftmaxByHand } from '@/components/viz/sampling/SoftmaxByHand'
+import { quiz } from './logits-sampling.quiz'
+import { SM } from '@/engines/sampling/lessonNumbers'
+
+## Why it matters
+
+The model never "writes a word". Every pass ends with one score per vocabulary token, 128,256 of them for Llama 3.1 8B. Something has to turn that list of scores into **one** token ID. That step is sampling, and it is the only part of generation you control directly with settings: **temperature**, **top-k**, **top-p**, **min-p**, and the **seed**.
+
+It explains things you have already noticed: why the same prompt gives different answers, why temperature 0 makes a model repetitive, and why "be creative" settings sometimes produce nonsense.
+
+<Callout type="simplified" title="The numbers on this page are made up">
+The example below ("The sky is ___") uses hand-picked logits for 10 candidate tokens, chosen so each setting's effect is easy to see. A real model scores its whole vocabulary, and the other 128,000 or so tokens would share a little probability. The math is exactly what serving engines run.
+</Callout>
+
+## Theory
+
+### 1. Logits: one raw score per token
+
+The last step of the forward pass (the LM head, from the previous lesson) multiplies the token's final 4,096-number vector by `lm_head`, a `[128,256, 4,096]` matrix (one row per vocabulary token). Out comes one number per vocabulary token: the <Term id="logits">logits</Term>. They can be any size, positive or negative, and they do not add up to anything. Higher means "more likely next".
+
+| token | logit (illustrative) |
+|---|---|
+| ` blue` | 6.0 |
+| ` clear` | 4.6 |
+| ` falling` | 3.9 |
+| ... | ... |
+
+### 2. Softmax: scores into probabilities
+
+To pick fairly we need probabilities: positive numbers that add up to 1. Softmax does it in two moves:
+
+$$
+p_i = \frac{e^{z_i}}{\sum_j e^{z_j}}
+$$
+
+1. **exp()** every logit. That makes them positive and stretches the gaps: $e^{6.0}$ is about {SM.expBlue}, $e^{4.6}$ about {SM.expClear}, $e^{3.9}$ about {SM.expFalling}.
+2. **Divide by the sum**, so they add to 1.
+
+Over all 10 candidates, " blue" gets **{SM.blueT1}%** and " clear" **{SM.clearT1}%**. Drag the logits and watch each column:
+
+<SoftmaxByHand />
+
+<Callout type="gotcha">
+Engines subtract the largest logit before exp(). The answer is identical (it cancels in the division), but it stops $e^{z}$ from overflowing for large scores. You will see this in every softmax implementation.
+</Callout>
+
+### 3. Temperature: sharpen or flatten
+
+Temperature $T$ divides every logit **before** softmax: $p_i = \text{softmax}(z_i / T)$.
+
+- $T < 1$ stretches the gaps: the favourite gets even more likely. At $T = 0.5$, " blue" goes from {SM.blueT1}% to **{SM.blueT05}%**.
+- $T > 1$ shrinks the gaps: unlikely tokens get a real chance. At $T = 1.5$, " blue" falls to **{SM.blueT15}%**.
+- $T = 0$ would mean dividing by zero, so engines treat it as **greedy decoding**: skip the draw and take the highest logit every time. vLLM switches to greedy below $T = 10^{-5}$.
+
+<Predict
+  question={`At temperature 0.5, what probability does ' blue' get in the example? (It was ${SM.blueT1}% at T = 1.)`}
+  answer={SM.blueT05}
+  unit="%"
+  tolerancePct={8}
+  explain={`Dividing by 0.5 doubles every logit, so every gap doubles too. ' blue' ends up at ${SM.blueT05}%. Lower temperature: the favourite takes over.`}
+/>
+
+### 4. Top-k, top-p and min-p: cut the long tail
+
+Even at a sensible temperature, thousands of junk tokens each keep a tiny probability, and together they add up. Filters remove them before the draw:
+
+- **Top-k**: keep only the $k$ highest-scoring tokens. Simple, but blind to shape: $k = 50$ keeps 50 tokens whether the model is sure or unsure.
+- **Top-p** (nucleus sampling): sort by probability and keep the smallest set whose probabilities add up to at least $p$. When the model is confident, that might be 2 tokens; when it is unsure, 200. In the example, $p = 0.9$ keeps **{SM.keptTopP09}** of the 10.
+- **Min-p**: keep tokens with at least $\text{min\_p} \times$ the top token's probability. Also adapts to confidence.
+
+After filtering, the survivors are **renormalized**: divided by their new sum so they add to 1 again. With top-k 3, " blue" goes from {SM.blueT1}% to **{SM.blueTopK3}%**, because the probability of the 7 removed tokens is shared out among the 3 that are left.
+
+**Order matters.** Hugging Face `transformers` applies temperature, then top-k, then top-p, then min-p, each on what the previous step left. vLLM applies temperature, then min-p, then top-k and top-p. With min-p off, the two agree. If you set both top-k and top-p, top-p only ever sees the top-k survivors.
+
+### 5. The weighted random draw
+
+Now the actual pick. Lay the final probabilities end to end on a line from 0 to 1: a token with probability 0.73 owns 73% of the line. Generate one uniform random number $r$ between 0 and 1. The segment $r$ lands in is the next token.
+
+That is all "weighted random number generation" means. Every token can win, and over many draws each wins in proportion to its probability. Press "Draw 100" below and compare the counts with the probabilities.
+
+The random numbers come from a **seeded** generator. Same seed, same sequence of $r$, same tokens: that is how an API with a `seed` parameter can make outputs repeatable.
+
+<Callout type="gotcha" title="Same seed is not always the same answer">
+On a busy server your request shares a batch with others, and GPU kernels may add numbers in a different order depending on the batch. The logits then differ in the last few digits, which can flip a close call even at temperature 0. Fully reproducible serving needs batch-invariant kernels, which cost some speed.
+</Callout>
+
+## Interactive: shape the distribution, then draw
+
+Try, in order:
+
+1. **Greedy (T = 0)**: one bar takes 100%. Draw 100 times: always " blue".
+2. **Temperature 1.8**: the outline bars (original probabilities) and solid bars (what you sample from) pull apart. The tail wakes up.
+3. Keep T at 1.8 and set **top-p 0.8**: the junk is cut, but you keep variety among the plausible tokens. This is why "high temperature plus top-p" is a common pairing.
+4. **Top-k 1** with any temperature: the same as greedy.
+5. Draw 10 tokens, press "Restart with seed", draw 10 again: identical. Change the seed: different.
+
+<SamplingLab />
+
+## What closed models expose
+
+You cannot see Claude's, GPT's or Gemini's logits, but their APIs take the same sampling settings (temperature, and usually top-p, sometimes top-k), and they run the same kind of draw on their side. Two things to know:
+
+- **Reasoning models often restrict these settings.** Some accept only the default temperature, or ignore it, because their reasoning was tuned at one setting. Check the provider's API reference for the exact model before relying on a parameter.
+- **"Deterministic" is a request, not a promise.** For the reason in the callout above, providers describe seeds as best effort.
+
+Open-weight models in vLLM, SGLang or Hugging Face give you everything on this page, plus `logprobs` for inspection: the log of each token's probability after softmax (not the raw logits), for the chosen token and the top few alternatives.
+
+## Code
+
+The whole pipeline in NumPy, no model needed:
+
+```python
+import numpy as np
+
+tokens = [" blue", " clear", " falling", " the", " gray", " so", " dark", " beautiful", " a", " purple"]
+logits = np.array([6.0, 4.6, 3.9, 3.6, 3.3, 2.6, 2.4, 2.2, 1.9, 1.2])  # illustrative
+
+def softmax(x):
+    e = np.exp(x - x[np.isfinite(x)].max())   # subtract the max: no overflow
+    return e / e.sum()
+
+def sample(logits, temperature=1.0, top_k=0, top_p=1.0, rng=np.random.default_rng(0)):
+    if temperature == 0:                       # greedy
+        return int(np.argmax(logits))
+    l = logits / temperature                   # 1. temperature
+    if top_k > 0:                              # 2. top-k
+        kth = np.sort(l)[-top_k]
+        l = np.where(l >= kth, l, -np.inf)
+    if top_p < 1.0:                            # 3. top-p, on what top-k left
+        p = softmax(l)
+        order = np.argsort(-p)
+        cum = np.cumsum(p[order])
+        cutoff = np.searchsorted(cum, top_p) + 1   # keep the token that crosses p
+        l[order[cutoff:]] = -np.inf
+    probs = softmax(l)                         # 4. renormalize
+    r = rng.random()                           # 5. weighted random draw
+    return int(np.searchsorted(np.cumsum(probs), r, side="right"))
+
+print("T=1 probs :", np.round(softmax(logits)[:3], 3))
+print("T=0.5     :", np.round(softmax(logits / 0.5)[:3], 3))
+rng = np.random.default_rng(0)
+print("10 draws  :", [tokens[sample(logits, 0.7, top_k=3, rng=rng)] for _ in range(10)])
+print("greedy    :", tokens[sample(logits, 0)])
+```
+
+Output:
+
+```text
+T=1 probs : [0.612 0.151 0.075]
+T=0.5     : [0.916 0.056 0.014]
+10 draws  : [' blue', ' blue', ' blue', ' blue', ' blue', ' clear', ' blue', ' blue', ' blue', ' clear']
+greedy    :  blue
+```
+
+With a real model in `transformers`, the same settings go straight into `generate`: `model.generate(**inputs, do_sample=True, temperature=0.7, top_k=50, top_p=0.9)`. If a model's `generation_config.json` does not set `top_k`, `transformers` uses 50.
+
+<Callout type="gotcha" title="Models ship their own defaults">
+"Temperature 1" is not what you get by default. Llama 3.1 8B Instruct's `generation_config.json` sets `do_sample: true`, `temperature: 0.6` and `top_p: 0.9`, and `transformers` applies them in `generate()` unless you override them. vLLM only uses a model's file when its `--generation-config` setting says so (the default has changed between versions), and not at all if you build `SamplingParams` yourself. So check which defaults your server actually applies before comparing outputs across models.
+</Callout>
+
+## Numbers to remember
+
+<NumbersTable
+  rows={[
+    { what: 'Llama 3.1 8B Instruct default sampling', value: 'temperature 0.6, top-p 0.9', source: 'https://huggingface.co/unsloth/Meta-Llama-3.1-8B-Instruct/blob/main/generation_config.json', sourceLabel: 'generation_config.json' },
+    { what: 'Llama 3.1 8B vocabulary (logits per step)', value: '128,256', source: 'https://huggingface.co/unsloth/Meta-Llama-3.1-8B/blob/main/config.json', sourceLabel: 'config.json' },
+    { what: 'Greedy threshold in vLLM', value: 'T < 1e-5', source: 'https://docs.vllm.ai/en/stable/api/vllm/v1/sample/sampler/', sourceLabel: 'vLLM sampler docs' },
+    { what: 'transformers default top_k when unset', value: '50', source: 'https://huggingface.co/docs/transformers/main_classes/text_generation', sourceLabel: 'transformers docs' },
+    { what: 'A logit gap of 1.4 at T = 1', value: 'about 4x more likely', sourceLabel: 'e^1.4' },
+  ]}
+/>
+
+## Interview angle
+
+<Callout type="interview" title="Why is top-p usually preferred to top-k?">
+Answer out loud before reading on.
+
+Top-k keeps a fixed number of tokens no matter how confident the model is. When the model is sure, k = 50 lets in 49 bad options; when it is unsure, 50 may cut good ones. Top-p keeps a fixed amount of probability, so the number of candidates adapts: few when confident, many when not. Bonus points: mention that min-p adapts too, that filters run after temperature, and that temperature 0 is implemented as argmax, not as division by zero.
+</Callout>
+
+## Check yourself
+
+<Quiz questions={quiz} />
+
+## Go deeper
+
+<Sources
+  items={[
+    {
+      title: 'The Curious Case of Neural Text Degeneration (Holtzman et al., 2019)',
+      url: 'https://arxiv.org/abs/1904.09751',
+      kind: 'paper',
+      why: 'The paper that introduced nucleus (top-p) sampling and showed why the long tail causes nonsense.',
+    },
+    {
+      title: 'transformers: _get_logits_processor in generation/utils.py',
+      url: 'https://github.com/huggingface/transformers/blob/main/src/transformers/generation/utils.py',
+      kind: 'repo',
+      why: 'Where the order temperature, top-k, top-p, min-p is set. Each warper is a few lines in logits_process.py.',
+    },
+    {
+      title: 'vLLM Sampler',
+      url: 'https://docs.vllm.ai/en/stable/api/vllm/v1/sample/sampler/',
+      kind: 'docs',
+      why: 'The production order of operations, including penalties, min-p and the greedy shortcut.',
+    },
+    {
+      title: 'Defeating Nondeterminism in LLM Inference (Thinking Machines)',
+      url: 'https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/',
+      kind: 'blog',
+      why: 'Why temperature 0 still varies on a busy server, and what batch-invariant kernels cost.',
+    },
+  ]}
+/>

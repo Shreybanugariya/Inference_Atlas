@@ -1,0 +1,188 @@
+import { GenerationLoopLab } from '@/components/viz/generation-loop/GenerationLoopLab'
+import { quiz } from './generation-loop.quiz'
+import { GL, GL_BASE } from '@/engines/generation-loop/lessonNumbers'
+
+## Why it matters
+
+A model call is not one step. It is a loop: read everything you sent in one go, then write one token, append it, write the next, and so on until it decides to stop. Everything you pay for and everything you wait for comes from which part of that loop a token belongs to:
+
+- **Input tokens** are read once, all together, in the <Term id="prefill">prefill</Term> pass. Fast per token, and they set how long you wait before anything happens.
+- **Reasoning tokens** are written one per <Term id="decode">decode</Term> pass, just like an answer, but you do not see them. They are why a model like Claude Opus 5.5 or GPT-6.3 Astra can "think" for a minute before replying.
+- **Output tokens** are written the same way and streamed to you as they appear.
+
+Once you see the loop, questions like "why did this request cost {GL.highVsNoneCost}x more for the same answer?" or "why did I get an empty reply?" answer themselves.
+
+## Theory
+
+### 1. The input sequence is more than your message
+
+What the model reads is not just what you typed. The server builds one long sequence: the system prompt, any tool definitions, every earlier turn of the conversation, your new message, and the special tokens of the chat template that mark who is speaking. All of it is input, and all of it is billed as input on every call. That is why a long conversation gets more expensive turn by turn, and why <Term id="prompt-caching">prompt caching</Term> exists.
+
+The whole input goes through the model in **one** prefill pass. For a {GL_BASE.inputTokens.toLocaleString('en-US')}-token input on Llama 3.1 8B and one H100, that takes about **{GL.noneFirstVisibleMs} ms**, and its last position already produces the first generated token.
+
+### 2. The loop
+
+After prefill, generation is the same four steps over and over:
+
+1. Run the newest token through the model (one decode pass). Its K and V join the <Term id="kv-cache">KV cache</Term>.
+2. The LM head gives a score for every vocabulary token.
+3. Sampling (previous lesson) picks one.
+4. Append it to the sequence and go back to 1.
+
+Each pass costs about **{GL.decodeMsPerToken} ms** here, because every pass reads about 15 GB of weights from memory for a single token: every matrix it multiplies by (the embedding table is only looked up, one row per token). The loop stops at the first of:
+
+- **The end token.** The model itself picks a special token that means "done" (Llama 3.1 Instruct lists three in its `generation_config.json`: `<|eot_id|>` at the end of a turn, `<|eom_id|>` when it pauses for a tool result, and `<|end_of_text|>`). This is the normal ending.
+- **The output cap.** Your request's limit on generated tokens: `max_tokens` in Anthropic's API, `max_output_tokens` in OpenAI's Responses API.
+- **The context window.** Input plus everything generated must fit. A model with a 131,072-token window cannot generate 2,000 tokens after a 130,000-token input.
+- **A stop sequence** you configured, if any.
+
+### 3. Reasoning tokens: same loop, hidden from you
+
+A reasoning model does not have a separate "thinking engine". It writes reasoning tokens with exactly the same decode passes as the answer, and the serving system simply does not show them to you (or shows a summary). Physically they are ordinary tokens: they take a decode pass each, they sit in the KV cache, and they count against the context window.
+
+What the two providers document for their current flagship models:
+
+| | Claude Opus 5.5 (Anthropic) | GPT-6.3 Astra (OpenAI) |
+|---|---|---|
+| How you ask for more or less reasoning | an `effort` level (adaptive thinking) | `reasoning.effort` |
+| Cap on reasoning + answer together | `max_tokens` | `max_output_tokens` |
+| What you see of the reasoning | a summary, or nothing | nothing (a summary can be requested) |
+| How reasoning is billed | as output tokens, full length | as output tokens, full length |
+| Where the count appears | `usage.output_tokens_details.thinking_tokens` | `usage.output_tokens_details.reasoning_tokens` |
+
+Three consequences follow directly from the loop:
+
+- **You wait for all of it before the first visible word.** Reasoning comes first. Time to first visible token is prefill plus every reasoning pass.
+- **You pay for what you never see.** A 300-token answer after 3,000 reasoning tokens is billed as 3,300 output tokens.
+- **A small cap can return nothing.** If the cap is reached while the model is still reasoning, the request ends with no answer, and you are still billed. OpenAI returns status `incomplete` with reason `max_output_tokens`; Anthropic stops with `stop_reason: "max_tokens"`.
+
+<Callout type="simplified" title="What is and is not known about closed models">
+Anthropic and OpenAI document the token rules above. They do not publish model sizes, hardware, or how many reasoning tokens a given effort level uses, so this lesson times the loop on an open-weight stand-in (Llama 3.1 8B on one H100) and uses illustrative reasoning counts. The shape of the result carries over; the exact seconds do not.
+</Callout>
+
+### 4. What each part costs
+
+Same question, same {GL_BASE.answerTokens}-token answer, {GL_BASE.inputTokens.toLocaleString('en-US')} input tokens, four effort levels (illustrative reasoning lengths, Llama 3.1 8B timing, example prices of $3 / $15 per million input / output tokens):
+
+| Effort | Reasoning tokens | First visible token | Whole response | Output tokens billed | KV cache at the end | Cost |
+|---|---|---|---|---|---|---|
+| none | {GL.none.reasoning.toLocaleString('en-US')} | {GL.noneFirstVisibleMs} ms | {GL.none.totalS} s | {GL.none.outputTokens.toLocaleString('en-US')} | {GL.none.kvMB} MB | {GL.none.costCents}¢ |
+| low | {GL.low.reasoning.toLocaleString('en-US')} | {GL.low.firstVisibleS} s | {GL.low.totalS} s | {GL.low.outputTokens.toLocaleString('en-US')} | {GL.low.kvMB} MB | {GL.low.costCents}¢ |
+| medium | {GL.medium.reasoning.toLocaleString('en-US')} | {GL.medium.firstVisibleS} s | {GL.medium.totalS} s | {GL.medium.outputTokens.toLocaleString('en-US')} | {GL.medium.kvMB} MB | {GL.medium.costCents}¢ |
+| high | {GL.high.reasoning.toLocaleString('en-US')} | {GL.high.firstVisibleS} s | {GL.high.totalS} s | {GL.high.outputTokens.toLocaleString('en-US')} | {GL.high.kvMB.toLocaleString('en-US')} MB | {GL.high.costCents}¢ |
+
+The answer the user reads is identical in every row. High effort takes about **{GL.highVsNoneTotal}x longer** and costs **{GL.highVsNoneCost}x more**, and its KV cache holds memory that other users' requests could have used. That is the trade a reasoning effort setting makes: better answers on hard problems, paid for in decode passes.
+
+<Predict
+  question={`Low effort adds 1,000 reasoning tokens before a 500-token answer. Roughly how many seconds until the first visible word? (Each decode pass takes about ${GL.decodeMsPerToken} ms here.)`}
+  answer={GL.low.firstVisibleS}
+  unit="s"
+  tolerancePct={15}
+  explain={`1,000 reasoning passes x about ${GL.decodeMsPerToken} ms = about ${GL.low.firstVisibleS} s, plus a few ms of prefill. The user sees nothing until all of it is done.`}
+/>
+
+## Interactive: run one request
+
+Press play to watch the sequence grow: the input fills in one pass (slowed down so you can see it), then reasoning tokens (striped, hidden), then the answer streams. Then try to break it:
+
+1. Effort **high**, output cap **8,000**. The cap is reached during reasoning: billed, no answer.
+2. Effort **none**, context window **8,192**, input **8,000**. The answer is cut off by the context window, not the cap.
+3. Input **100,000**, effort **none**. The first visible token now waits for a long prefill, and the KV cache is gigabytes for one user.
+4. Compare **none** and **high** with the same answer length and watch "First token you see".
+
+<GenerationLoopLab />
+
+## Code
+
+The loop, written out by hand with Hugging Face `transformers` and a small open model that runs on a laptop CPU. `generate()` does exactly this internally:
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+name = "Qwen/Qwen2.5-0.5B-Instruct"   # small enough for a CPU
+tok = AutoTokenizer.from_pretrained(name)
+model = AutoModelForCausalLM.from_pretrained(name)
+
+# 1. Build the input sequence: chat template + message.
+messages = [{"role": "user", "content": "Why is the sky blue? One sentence."}]
+text = tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+input_ids = tok(text, return_tensors="pt").input_ids
+print("input tokens:", input_ids.shape[1])
+
+# 2. Prefill: the whole input in one pass. It fills the KV cache.
+with torch.no_grad():
+    out = model(input_ids, use_cache=True)
+
+generated = []
+for step in range(100):                       # the output cap
+    logits = out.logits[:, -1, :]             # scores for the next token only
+    probs = torch.softmax(logits / 0.7, dim=-1)
+    next_id = torch.multinomial(probs, 1)     # weighted random draw
+    if next_id.item() == tok.eos_token_id:    # the end token: stop
+        break
+    generated.append(next_id.item())
+    # 3. Decode: one new token in, reusing the cache.
+    with torch.no_grad():
+        out = model(next_id, past_key_values=out.past_key_values, use_cache=True)
+
+print("output tokens:", len(generated))
+print(tok.decode(generated))
+```
+
+The text changes from run to run because of the random draw. To read the token split of a real API call, look at the usage block of the response: input tokens, output tokens, and inside the output details, how many of them were reasoning.
+
+## Numbers to remember
+
+<NumbersTable
+  rows={[
+    { what: 'Decode pass, Llama 3.1 8B BF16, one H100, batch 1', value: `about ${GL.decodeMsPerToken} ms per token`, sourceLabel: 'derived (ideal)' },
+    { what: 'Prefill, 2,000 input tokens, same setup', value: `about ${GL.noneFirstVisibleMs} ms`, sourceLabel: 'derived (ideal)' },
+    { what: 'Reasoning tokens are billed as', value: 'output tokens', source: 'https://platform.claude.com/docs/en/build-with-claude/thinking', sourceLabel: 'Anthropic docs' },
+    { what: 'Output cap counts reasoning + answer', value: 'yes, both providers', source: 'https://platform.openai.com/docs/guides/reasoning', sourceLabel: 'OpenAI docs' },
+    { what: 'KV cache per token, Llama 3.1 8B BF16', value: '128 KiB', sourceLabel: 'derived' },
+  ]}
+/>
+
+## Interview angle
+
+<Callout type="interview" title="A user says the reasoning model 'hangs' for 40 seconds, then answers quickly. Explain.">
+Answer out loud before reading on.
+
+Nothing hangs. After a short prefill the model is decoding the whole time, but the first tokens are reasoning tokens that are not streamed to the user. Time to first visible token equals prefill plus every reasoning pass. Our 8B example decodes about {GL.decodeTokPerSec} tokens per second, so 4,000 reasoning tokens alone is about {GL.medium.firstVisibleS} s of silence; bigger models and busy servers decode more slowly, and at 100 tokens per second the same 4,000 tokens is the 40 seconds the user saw. The fixes are product and API choices: lower the effort for easy requests, stream a reasoning summary so the user sees progress, and set the output cap well above the expected reasoning length so the request does not end with nothing.
+</Callout>
+
+## Check yourself
+
+<Quiz questions={quiz} />
+
+## Go deeper
+
+<Sources
+  items={[
+    {
+      title: 'Anthropic: Thinking (adaptive thinking and effort)',
+      url: 'https://platform.claude.com/docs/en/build-with-claude/thinking',
+      kind: 'docs',
+      why: 'How Claude reasoning is configured, why the billed output count does not match what you see, and how max_tokens caps thinking plus text.',
+    },
+    {
+      title: 'OpenAI: Reasoning models guide',
+      url: 'https://platform.openai.com/docs/guides/reasoning',
+      kind: 'docs',
+      why: 'reasoning.effort, reasoning tokens in usage, and the incomplete status when max_output_tokens is reached during reasoning.',
+    },
+    {
+      title: 'Introducing GPT-6.3 Astra',
+      url: 'https://openai.com/index/introducing-gpt-6-3-astra/',
+      kind: 'blog',
+      why: "OpenAI's launch post for the model named in this lesson.",
+    },
+    {
+      title: 'Hugging Face: Generation with LLMs',
+      url: 'https://huggingface.co/docs/transformers/llm_tutorial',
+      kind: 'docs',
+      why: 'The same loop through generate(), with the settings that control when it stops.',
+    },
+  ]}
+/>

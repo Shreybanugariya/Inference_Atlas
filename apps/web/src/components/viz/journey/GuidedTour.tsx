@@ -8,6 +8,7 @@ import { formatBytes, kvBytesPerToken, totalParams, weightBytes } from '@/engine
 import { StepPlayer } from '@/components/lesson/StepPlayer'
 import { SourcedValue } from '@/components/lesson/SourcedValue'
 import { Schematic, type SchematicPart } from './Schematic'
+import { SamplingLab } from '@/components/viz/sampling/SamplingLab'
 import { TourCanvas, type CanvasMode } from './TourCanvas'
 
 interface Ctx {
@@ -118,17 +119,39 @@ const CHAPTERS: Chapter[] = [
   },
   {
     id: 'head',
-    title: 'LM head and sampling',
+    title: 'LM head: one score per token',
     group: 'Components',
-    parts: ['lmhead', 'sample'],
+    parts: ['lmhead'],
     canvas: 'head',
-    body: ({ model, outTokens }) => (
+    body: ({ model }) => (
       <>
         <p>
-          Only the last position matters for the next token. Its vector is normalized and multiplied by the LM head, giving {model.vocabSize.toLocaleString('en-US')} scores
-          (logits). Softmax turns them into probabilities, and sampling picks one: here, &ldquo;{outTokens[0]}&rdquo;.
+          Only the last position matters for the next token. Its vector is normalized and multiplied by the LM head, a [{model.hiddenSize.toLocaleString('en-US')} x{' '}
+          {model.vocabSize.toLocaleString('en-US')}] matrix, giving {model.vocabSize.toLocaleString('en-US')} scores (logits): one per vocabulary token.
         </p>
         <p>The bar heights on the canvas are illustrative: no model runs in your browser yet. The shapes and costs are real.</p>
+      </>
+    ),
+  },
+  {
+    id: 'sample',
+    title: 'Sampling: temperature, top-k, top-p',
+    group: 'Components',
+    parts: ['sample'],
+    canvas: 'head',
+    body: ({ outTokens }) => (
+      <>
+        <p>
+          Softmax turns the scores into probabilities. Temperature sharpens or flattens them, top-k and top-p cut the unlikely tail, and a random number between 0 and 1 picks one
+          token in proportion to its probability. Here it picked &ldquo;{outTokens[0]}&rdquo;. Try it yourself (illustrative numbers):
+        </p>
+        <SamplingLab compact />
+        <p>
+          <Link to="/inference/logits-sampling" className="text-sky-300 underline">
+            Logits and sampling
+          </Link>{' '}
+          explains every setting.
+        </p>
       </>
     ),
   },
@@ -145,6 +168,39 @@ const CHAPTERS: Chapter[] = [
           length limit.
         </p>
         <p>The second pass is different from the first: only one new column goes through the layers, and it reads the earlier tokens&rsquo; K and V from the cache.</p>
+      </>
+    ),
+  },
+  {
+    id: 'sequence',
+    title: 'Input, reasoning and output tokens',
+    group: 'Components',
+    parts: ['tokens', 'loop'],
+    canvas: 'loop',
+    body: () => (
+      <>
+        <div className="not-prose my-2 flex h-6 overflow-hidden rounded border border-slate-700 text-[10px] font-medium text-slate-950" aria-hidden>
+          <div className="flex items-center justify-center bg-cyan-400" style={{ width: '30%' }}>
+            input
+          </div>
+          <div className="flex items-center justify-center bg-violet-400" style={{ width: '50%' }}>
+            reasoning (hidden)
+          </div>
+          <div className="flex items-center justify-center bg-emerald-400" style={{ width: '20%' }}>
+            answer
+          </div>
+        </div>
+        <p>
+          One request is one growing sequence. Your input (system prompt, history, message) is read in a single prefill pass. A reasoning model such as Claude Opus 5.5 or GPT-6.3
+          Astra then writes reasoning tokens through this same loop, one decode pass each, without showing them, and only then the answer you see.
+        </p>
+        <p>
+          Reasoning tokens are billed as output, sit in the KV cache, and all come before your first visible word.{' '}
+          <Link to="/inference/generation-loop" className="text-sky-300 underline">
+            The generation loop
+          </Link>{' '}
+          lets you run one request and watch it.
+        </p>
       </>
     ),
   },
@@ -222,7 +278,7 @@ const CHAPTERS: Chapter[] = [
             <li>KV cache per token: {formatBytes(kvBytesPerToken(model, 'bf16'))} across all layers</li>
           </ul>
           <p className="text-sm text-slate-400">
-            Simplified: ideal efficiency, attention-score FLOPs left out, batch of one. Real servers batch many users so each weight read serves many tokens.
+            Simplified: ideal efficiency (perfect overlap of math and memory), batch of one. Attention compute is included. Real servers batch many users so each weight read serves many tokens.
           </p>
         </>
       )

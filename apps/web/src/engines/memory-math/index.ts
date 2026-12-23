@@ -43,10 +43,11 @@ export function paramBreakdown(c: LlamaStyleConfig): ParamPart[] {
       key: 'attn',
       label: 'Attention projections (per layer)',
       shapes: [
-        { name: 'W_q', shape: [d, qDim] },
-        { name: 'W_k', shape: [d, kvDim] },
-        { name: 'W_v', shape: [d, kvDim] },
-        { name: 'W_o', shape: [qDim, d] },
+        // [out, in], as PyTorch stores nn.Linear weights and as they appear in the checkpoint
+        { name: 'q_proj', shape: [qDim, d] },
+        { name: 'k_proj', shape: [kvDim, d] },
+        { name: 'v_proj', shape: [kvDim, d] },
+        { name: 'o_proj', shape: [d, qDim] },
       ],
       count: d * qDim + 2 * d * kvDim + qDim * d,
       repeats: c.numLayers,
@@ -55,9 +56,9 @@ export function paramBreakdown(c: LlamaStyleConfig): ParamPart[] {
       key: 'mlp',
       label: 'SwiGLU MLP (per layer)',
       shapes: [
-        { name: 'W_gate', shape: [d, c.intermediateSize] },
-        { name: 'W_up', shape: [d, c.intermediateSize] },
-        { name: 'W_down', shape: [c.intermediateSize, d] },
+        { name: 'gate_proj', shape: [c.intermediateSize, d] },
+        { name: 'up_proj', shape: [c.intermediateSize, d] },
+        { name: 'down_proj', shape: [d, c.intermediateSize] },
       ],
       count: 3 * d * c.intermediateSize,
       repeats: c.numLayers,
@@ -66,8 +67,8 @@ export function paramBreakdown(c: LlamaStyleConfig): ParamPart[] {
       key: 'norms',
       label: 'RMSNorm scales (per layer)',
       shapes: [
-        { name: 'input_norm', shape: [d] },
-        { name: 'post_attn_norm', shape: [d] },
+        { name: 'input_layernorm', shape: [d] },
+        { name: 'post_attention_layernorm', shape: [d] },
       ],
       count: 2 * d,
       repeats: c.numLayers,
@@ -84,7 +85,7 @@ export function paramBreakdown(c: LlamaStyleConfig): ParamPart[] {
     parts.push({
       key: 'lm_head',
       label: 'LM head (unembedding)',
-      shapes: [{ name: 'lm_head', shape: [d, c.vocabSize] }],
+      shapes: [{ name: 'lm_head', shape: [c.vocabSize, d] }],
       count: d * c.vocabSize,
       repeats: 1,
     })

@@ -8,7 +8,13 @@ export function ShapeTag({ name, shape, dtype, concept = 'activations' }: { name
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/80 px-1.5 py-0.5 align-middle font-mono text-xs text-slate-200"
-      title={bytes ? `${formatBytes(bytes)} in ${dtype}` : undefined}
+      title={
+        concept === 'weights' && shape.length === 2
+          ? `[out, in], as stored in PyTorch / Hugging Face checkpoints${bytes ? `. ${formatBytes(bytes)} in ${dtype}` : ''}`
+          : bytes
+            ? `${formatBytes(bytes)} in ${dtype}`
+            : undefined
+      }
     >
       <span className="h-2 w-2 rounded-sm" style={{ background: CONCEPT[concept] }} />
       {name && <span className="text-slate-400">{name}</span>}
